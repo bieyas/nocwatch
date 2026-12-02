@@ -19,7 +19,6 @@ export const Sidebar = ({
   onToggleCollapse,
   badges = {},
   onOpenLinkMatrix,
-  onOpenIpam,
   onOpenIncidentHistory,
 }) => {
   const mainItems = [
@@ -47,6 +46,11 @@ export const Sidebar = ({
       label: 'Traffic & Capacity',
       icon: Gauge,
     },
+    {
+      id: 'ipam',
+      label: 'IPAM Subnet',
+      icon: Globe2,
+    },
   ];
 
   const toolItems = [
@@ -61,12 +65,6 @@ export const Sidebar = ({
       label: 'Link Matrix & VLAN',
       icon: Table2,
       onClick: onOpenLinkMatrix,
-    },
-    {
-      id: 'ipam-tool',
-      label: 'IPAM Subnet',
-      icon: Globe2,
-      onClick: onOpenIpam,
     },
   ];
 
