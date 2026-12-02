@@ -1,0 +1,9 @@
+{
+  "name": "noc-topology-visualizer",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm --filter ./frontend build",
+    "lint": "pnpm --filter ./frontend lint"
+  }
+}

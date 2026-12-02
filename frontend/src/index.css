@@ -1,0 +1,34 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background-color: #0b0f19;
+  color: #f1f5f9;
+}
+
+/* Keep edge pills & interactive waypoint handles above selected edge SVG paths (z-index 1000) */
+.react-flow__edgelabel-renderer {
+  z-index: 1001 !important;
+}
+
+/* Custom scrollbars for port lists */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #1e293b;
+}
+::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
