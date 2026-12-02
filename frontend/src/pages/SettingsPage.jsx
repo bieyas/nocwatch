@@ -8,6 +8,7 @@ import {
   Server,
   Settings,
   Sliders,
+  Monitor
 } from 'lucide-react';
 
 export const SettingsPage = ({
@@ -23,6 +24,9 @@ export const SettingsPage = ({
   onCreateTopology,
   onManageTopology,
   onOpenLibreNmsModal,
+  wallboardConfig = { enabledCycle: true, intervalSeconds: 30, includeOverview: true, cycleTopologyIds: [] },
+  onChangeWallboardConfig,
+  onEnterWallboard,
 }) => {
   return (
     <div className="flex-1 h-full overflow-y-auto bg-slate-950 p-4 md:p-6">
@@ -215,6 +219,112 @@ export const SettingsPage = ({
                 </div>
               );
             })}
+          </div>
+        </section>
+
+        {/* 5. NOC TV Wallboard Auto-Cycle */}
+        <section className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Monitor size={16} className="text-cyan-400" />
+              <h2 className="text-sm font-bold text-white">NOC TV Wallboard Auto-Cycle</h2>
+            </div>
+            {onEnterWallboard && (
+              <button
+                type="button"
+                onClick={onEnterWallboard}
+                className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Monitor size={13} />
+                <span>Jalankan Wallboard Sekarang</span>
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-400">
+            Putar otomatis antar topologi &amp; Overview Dashboard saat masuk ke mode TV Wallboard (layar penuh NOC).
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3 cursor-pointer">
+              <div>
+                <div className="font-semibold text-slate-200">Aktifkan Auto-Cycle</div>
+                <div className="text-[11px] text-slate-400">Berpindah slide otomatis di Wallboard</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(wallboardConfig.enabledCycle)}
+                onChange={(e) =>
+                  onChangeWallboardConfig?.({ ...wallboardConfig, enabledCycle: e.target.checked })
+                }
+                className="w-4 h-4 rounded border-slate-600 bg-slate-900 text-cyan-500"
+              />
+            </label>
+
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3 cursor-pointer">
+              <div>
+                <div className="font-semibold text-slate-200">Sertakan Overview NOC</div>
+                <div className="text-[11px] text-slate-400">Tampilkan ringkasan KPI dalam rotasi</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(wallboardConfig.includeOverview)}
+                onChange={(e) =>
+                  onChangeWallboardConfig?.({ ...wallboardConfig, includeOverview: e.target.checked })
+                }
+                className="w-4 h-4 rounded border-slate-600 bg-slate-900 text-cyan-500"
+              />
+            </label>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3 flex-wrap text-xs">
+            <span className="font-semibold text-slate-200">Durasi per Slide</span>
+            <div className="flex items-center gap-1.5">
+              {[15, 30, 45, 60].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => onChangeWallboardConfig?.({ ...wallboardConfig, intervalSeconds: sec })}
+                  className={`px-2.5 py-1 rounded-lg font-mono border transition ${
+                    Number(wallboardConfig.intervalSeconds || 30) === sec
+                      ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-200'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {sec}d
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Topologi dalam Rotasi (kosongkan semua = putar seluruh topologi):
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {topologies.map((topo) => {
+                const selectedIds = wallboardConfig.cycleTopologyIds || [];
+                const checked = selectedIds.includes(topo.id);
+                return (
+                  <button
+                    key={topo.id}
+                    type="button"
+                    onClick={() => {
+                      const nextIds = checked
+                        ? selectedIds.filter((id) => id !== topo.id)
+                        : [...selectedIds, topo.id];
+                      onChangeWallboardConfig?.({ ...wallboardConfig, cycleTopologyIds: nextIds });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                      checked
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {checked ? '✓ ' : ''}{topo.name}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
       </div>

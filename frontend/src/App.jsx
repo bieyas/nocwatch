@@ -52,6 +52,7 @@ import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
 import { PopGroupOverlay } from './components/PopGroupOverlay';
 import { Sidebar } from './components/layout/Sidebar';
+import { WallboardOverlay } from './components/layout/WallboardOverlay';
 import { OverviewPage } from './pages/OverviewPage';
 import { OpticalPage } from './pages/OpticalPage';
 import { CapacityPage } from './pages/CapacityPage';
@@ -80,6 +81,15 @@ export default function App() {
   const [activePage, setActivePage] = useState(() =>
     defaultLandingPage === 'overview' ? 'overview' : 'topology'
   );
+  const [wallboardConfig, setWallboardConfig] = usePersistedState('noc_wallboard_config', {
+    enabledCycle: true,
+    intervalSeconds: 30,
+    includeOverview: true,
+    cycleTopologyIds: [],
+  });
+  const [wallboardPaused, setWallboardPaused] = useState(false);
+  const [wallboardSlideIdx, setWallboardSlideIdx] = useState(0);
+  const [wallboardSecondsLeft, setWallboardSecondsLeft] = useState(30);
   const [editingManualEdge, setEditingManualEdge] = useState(null);
   const [globalViewMode, setGlobalViewMode] = useState(() => {
     try {
@@ -812,6 +822,70 @@ export default function App() {
     }, 100);
   }, [nodes, edges, globalViewMode, reactFlowInstance, setNodes]);
 
+  const wallboardSlides = useMemo(() => {
+    const selectedIds = wallboardConfig.cycleTopologyIds || [];
+    const targetTopos =
+      selectedIds.length > 0
+        ? topologies.filter((t) => selectedIds.includes(t.id))
+        : topologies;
+    const slides = targetTopos.map((t) => ({
+      type: 'topology',
+      topoId: t.id,
+      label: t.name,
+    }));
+    if (wallboardConfig.includeOverview) {
+      slides.push({ type: 'overview', label: 'Overview NOC' });
+    }
+    return slides;
+  }, [topologies, wallboardConfig.cycleTopologyIds, wallboardConfig.includeOverview]);
+
+  const applyWallboardSlide = useCallback(
+    (idx) => {
+      if (!wallboardSlides.length) return;
+      const safeIdx = ((idx % wallboardSlides.length) + wallboardSlides.length) % wallboardSlides.length;
+      const slide = wallboardSlides[safeIdx];
+      setWallboardSlideIdx(safeIdx);
+      setWallboardSecondsLeft(Number(wallboardConfig.intervalSeconds || 30));
+
+      if (slide.type === 'overview') {
+        setActivePage('overview');
+      } else {
+        setActivePage('topology');
+        if (slide.topoId && slide.topoId !== activeTopologyIdRef.current) {
+          setActiveTopologyId(slide.topoId);
+          try { localStorage.setItem('noc_active_topology', slide.topoId); } catch {}
+          hasInitialFitRef.current = false;
+          fetchTopology(false, slide.topoId);
+        }
+      }
+    },
+    [wallboardSlides, wallboardConfig.intervalSeconds, fetchTopology]
+  );
+
+  useEffect(() => {
+    if (!kioskMode || !wallboardConfig.enabledCycle || wallboardPaused || wallboardSlides.length <= 1) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setWallboardSecondsLeft((prev) => {
+        if (prev <= 1) {
+          applyWallboardSlide(wallboardSlideIdx + 1);
+          return Number(wallboardConfig.intervalSeconds || 30);
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [
+    kioskMode,
+    wallboardConfig.enabledCycle,
+    wallboardConfig.intervalSeconds,
+    wallboardPaused,
+    wallboardSlides.length,
+    wallboardSlideIdx,
+    applyWallboardSlide,
+  ]);
+
   // Handle ESC key to clear link selection
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -1309,8 +1383,34 @@ export default function App() {
           />
         )}
 
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          {activePage === 'overview' && !kioskMode ? (
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
+          {kioskMode && (
+            <WallboardOverlay
+              currentLabel={
+                wallboardSlides[wallboardSlideIdx]?.label ||
+                (activePage === 'overview'
+                  ? 'Overview NOC'
+                  : topologies.find((t) => t.id === activeTopologyId)?.name || 'NOC Wall Mode')
+              }
+              nextLabel={
+                wallboardSlides.length > 1
+                  ? wallboardSlides[(wallboardSlideIdx + 1) % wallboardSlides.length]?.label
+                  : null
+              }
+              secondsLeft={wallboardSecondsLeft}
+              isPaused={wallboardPaused}
+              hasCycle={Boolean(wallboardConfig.enabledCycle) && wallboardSlides.length > 1}
+              onTogglePause={() => setWallboardPaused((p) => !p)}
+              onPrev={() => applyWallboardSlide(wallboardSlideIdx - 1)}
+              onNext={() => applyWallboardSlide(wallboardSlideIdx + 1)}
+              onExit={() => {
+                setKioskMode(false);
+                setWallboardPaused(false);
+              }}
+            />
+          )}
+
+          {activePage === 'overview' ? (
             <OverviewPage
               nodes={visibleSourceNodes}
               edges={displayEdges}
@@ -1365,6 +1465,14 @@ export default function App() {
               onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
               onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
               onOpenLibreNmsModal={() => setShowSettingsModal(true)}
+              wallboardConfig={wallboardConfig}
+              onChangeWallboardConfig={setWallboardConfig}
+              onEnterWallboard={() => {
+                setWallboardPaused(false);
+                setWallboardSecondsLeft(Number(wallboardConfig.intervalSeconds || 30));
+                setKioskMode(true);
+                setActivePage('topology');
+              }}
             />
           ) : (
             <>
@@ -1593,21 +1701,6 @@ export default function App() {
                 handleFocusLink(edge);
               }}
             />
-          )}
-
-          {/* Top-Right Kiosk Mode Exit Pill */}
-          {kioskMode && (
-            <div className="absolute top-3 right-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-cyan-500/50 shadow-2xl backdrop-blur text-xs">
-              <Monitor size={14} className="text-cyan-400" />
-              <span className="font-bold text-cyan-200">NOC Wall Mode</span>
-              <button
-                type="button"
-                onClick={() => setKioskMode(false)}
-                className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px]"
-              >
-                Keluar (Esc)
-              </button>
-            </div>
           )}
 
           {/* Bottom-Center End-to-End Internet Packet & Failover Tracer */}
