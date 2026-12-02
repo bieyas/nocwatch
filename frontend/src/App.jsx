@@ -48,6 +48,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { IncidentHistoryModal } from './components/IncidentHistoryModal';
 import { IpamModal } from './components/IpamModal';
 import { TopologyManagerModal } from './components/TopologyManagerModal';
+import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
 import { PacketPathPanel } from './components/PacketPathPanel';
 import { calculateHierarchicalLayout } from './utils/hierarchicalLayout';
@@ -63,6 +64,7 @@ export default function App() {
   const [selectedEdgeId, setSelectedEdgeId] = useState(null);
   const [showLinkMatrix, setShowLinkMatrix] = useState(false);
   const [showManualLinkModal, setShowManualLinkModal] = useState(false);
+  const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
   const [editingManualEdge, setEditingManualEdge] = useState(null);
   const [globalViewMode, setGlobalViewMode] = useState(() => {
     try {
@@ -768,7 +770,7 @@ export default function App() {
         reactFlowInstance.fitView({ padding: 0.25, duration: 800 });
       }
     }, 100);
-  }, [nodes, edges, reactFlowInstance, setNodes]);
+  }, [nodes, edges, globalViewMode, reactFlowInstance, setNodes]);
 
   // Handle ESC key to clear link selection
   useEffect(() => {
@@ -1056,6 +1058,7 @@ export default function App() {
           isNodeDimmed,
           isNodeHighlighted,
           globalViewMode,
+          isConnectingOtherNode: Boolean(connectingFromNodeId && connectingFromNodeId !== n.id),
           connectedPortIds: layerConnectedPortIds,
           portConnections: layerPortConns,
           onUpdateNodeRole: handleUpdateNodeRole,
@@ -1073,7 +1076,7 @@ export default function App() {
         }
       };
     });
-  }, [visibleSourceNodes, selectedVlan, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, handleUpdateNodeRole, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
+  }, [visibleSourceNodes, selectedVlan, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, connectingFromNodeId, handleUpdateNodeRole, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
 
   // Style edges dynamically: Layer filter + Parallel offset grouping + Click selection + VLAN tracing
   const displayEdges = useMemo(() => {
@@ -1233,6 +1236,22 @@ export default function App() {
       />
       )}
 
+      {/* Interactive KPI Summary Bar (hidden in Kiosk Mode) */}
+      {!kioskMode && (
+        <KpiSummaryBar
+          nodes={visibleSourceNodes}
+          edges={displayEdges}
+          activeTopo={topologies.find(t => t.id === activeTopologyId) || null}
+          showTrafficHeatmap={showTrafficHeatmap}
+          onToggleTrafficHeatmap={() => setShowTrafficHeatmap(prev => !prev)}
+          onFocusDevice={(dev) => handleFocusDeviceOnMap(dev)}
+          onSelectEdge={(edge) => {
+            setSelectedEdgeId(edge.id);
+            handleFocusLink(edge);
+          }}
+        />
+      )}
+
       {/* Inline Dedicated Manual Cable Layer Workspace Bar */}
       {activeLayer === 'manual' && (
         <div className="bg-blue-950/90 border-b border-blue-500/40 text-slate-100 px-4 py-1.5 flex items-center justify-between gap-2 z-20 shrink-0 backdrop-blur shadow-lg">
@@ -1316,6 +1335,8 @@ export default function App() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onConnectStart={(_, params) => setConnectingFromNodeId(params?.nodeId || null)}
+            onConnectEnd={() => setConnectingFromNodeId(null)}
             connectionMode={ConnectionMode.Loose}
             connectionLineStyle={{ stroke: '#22d3ee', strokeWidth: 2.5, strokeDasharray: '6 4' }}
             onNodeClick={onNodeClick}
@@ -1412,6 +1433,13 @@ export default function App() {
                 onAddMetroCloud={handleAddMetroCloud}
                 onAddInternetCloud={handleAddInternetCloud}
               />
+            </div>
+          )}
+
+          {/* Top-Center Floating Drag-Link Guide */}
+          {connectingFromNodeId && (
+            <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-400/60 text-cyan-200 text-xs font-medium shadow-xl backdrop-blur animate-pulse">
+              🔗 Lepaskan ke titik port perangkat tujuan untuk membuat link manual
             </div>
           )}
 

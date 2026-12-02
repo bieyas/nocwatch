@@ -67,6 +67,7 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
 
   const connectedSet = new Set(connectedPortIds.map(String));
   const opticalPortsCount = ports.filter(p => p.optical).length;
+  const isConnectingTarget = Boolean(data.isConnectingOtherNode);
 
   // Check if this device participates in selected VLAN or hover highlight
   const deviceHasVlan = selectedVlan ? (data.vlans || []).includes(selectedVlan) || ports.some(p => p.vlanId === selectedVlan) : false;
@@ -493,6 +494,8 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
                   id={portHandleId}
                   isConnectable={isConnectable}
                   className={`!w-3.5 !h-3.5 !border-2 !border-slate-900 !-left-2 transition-all hover:!scale-150 hover:!ring-2 hover:!ring-cyan-400/70 !cursor-crosshair ${
+                    isConnectingTarget ? '!ring-2 !ring-cyan-400/80 !scale-125 animate-pulse ' : ''
+                  }${
                     isConnected ? '!bg-emerald-400 shadow-[0_0_8px_#34d399]' : opt ? '!bg-amber-400' : '!bg-cyan-400'
                   }`}
                   title={`Drag dari/ke ${port.ifName} untuk membuat link manual`}
@@ -619,6 +622,8 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
                   id={portHandleId}
                   isConnectable={isConnectable}
                   className={`!w-3.5 !h-3.5 !border-2 !border-slate-900 !-right-2 transition-all hover:!scale-150 hover:!ring-2 hover:!ring-cyan-400/70 !cursor-crosshair ${
+                    isConnectingTarget ? '!ring-2 !ring-cyan-400/80 !scale-125 animate-pulse ' : ''
+                  }${
                     isConnected ? '!bg-emerald-400 shadow-[0_0_8px_#34d399]' : opt ? '!bg-amber-400' : '!bg-emerald-400'
                   }`}
                   title={`Drag dari/ke ${port.ifName} untuk membuat link manual`}
@@ -629,19 +634,21 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
         )}
       </div>
 
-      {/* Subtle Bottom Navigation Helper Hint */}
-      {sortedPorts.length > 5 && (
-        <div className={`px-2.5 py-1 text-[9px] font-mono border-t border-slate-800 flex items-center justify-between transition-colors ${
-          isCtrlDown ? 'bg-cyan-950/60 text-cyan-300' : 'bg-slate-950/80 text-slate-500'
-        }`}>
-          <span>
-            {isCtrlDown ? '⚡ Ctrl active: Scroll wheel to browse ports' : '💡 Hold Ctrl + Scroll to browse ports'}
+      {/* Subtle Bottom Navigation & Drag Link Helper Hint */}
+      <div className={`px-2.5 py-1 text-[9px] font-mono border-t border-slate-800 flex items-center justify-between gap-2 transition-colors ${
+        isCtrlDown ? 'bg-cyan-950/60 text-cyan-300' : 'bg-slate-950/80 text-slate-500'
+      }`}>
+        <span className="truncate">
+          {sortedPorts.length > 5
+            ? (isCtrlDown ? '⚡ Ctrl active: Scroll wheel to browse ports' : '💡 Hold Ctrl + Scroll to browse ports')
+            : '🔗 Drag titik port kiri/kanan ke port perangkat lain = Link Manual'}
+        </span>
+        {sortedPorts.length > 5 && (
+          <span className="text-[8px] uppercase tracking-wider text-slate-600 shrink-0">
+            Drag port ● = Link Manual
           </span>
-          <span className="text-[8px] uppercase tracking-wider text-slate-600">
-            Scroll without Ctrl = Canvas Zoom
-          </span>
-        </div>
-      )}
+        )}
+      </div>
         </>
       )}
     </div>

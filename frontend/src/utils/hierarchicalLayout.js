@@ -79,47 +79,65 @@ export function calculateHierarchicalLayout(nodes, edges = [], isCompact = true)
     tier1.push(tier2.shift());
   }
 
-  // Dimension Constants based on View Mode
-  const NODE_WIDTH = 340;
-  const HORIZONTAL_GAP = 160; // 160px gap gives ample breathing room for curves
-  const SUB_ROW_GAP = isCompact ? 260 : 580; // 260px in compact mode, 580px in detail mode
-  const TIER_GAP = isCompact ? 320 : 700;    // 320px in compact mode, 700px in detail mode
-  const MAX_COLS_PER_ROW = 6;                // Up to 6 devices per sub-row before wrapping
+  // Dimension & Anti-Overlap Calculation based on actual measured size or port density
+  const HORIZONTAL_GAP = 160; // Generous horizontal gap for orthogonal/curved edges
+  const VERTICAL_ROW_GAP = isCompact ? 90 : 120;
+  const TIER_EXTRA_GAP = isCompact ? 130 : 180;
+  const MAX_COLS_PER_ROW = 6;
 
-  const PITCH_X = NODE_WIDTH + HORIZONTAL_GAP;
+  const estimateNodeSize = (node) => {
+    const measuredW = Number(node.measured?.width || node.width || 0);
+    const measuredH = Number(node.measured?.height || node.height || 0);
+    if (measuredW > 0 && measuredH > 0) {
+      return { w: measuredW, h: measuredH };
+    }
+    if (node.type === 'internetCloud' || node.type === 'metroCloud') {
+      return { w: 220, h: 110 };
+    }
+    if (node.type === 'mediaConverter') {
+      return { w: 240, h: 120 };
+    }
+    const portCount = Array.isArray(node.data?.ports) ? node.data.ports.length : 0;
+    const estW = isCompact ? 340 : 380;
+    const estH = isCompact ? 170 : Math.min(540, 175 + Math.min(portCount, 10) * 34);
+    return { w: estW, h: estH };
+  };
 
-  // Layout function for a tier that neatly wraps items into balanced centered sub-rows
+  // Layout function for a tier that wraps items into balanced centered sub-rows without overlap
   const layoutTier = (tierNodes, startY) => {
     if (!tierNodes.length) return { positioned: [], nextY: startY };
 
     const total = tierNodes.length;
-    // Determine number of columns (max 6)
     const cols = Math.min(total, MAX_COLS_PER_ROW);
     const numRows = Math.ceil(total / cols);
     const positioned = [];
+    let currentY = startY;
 
     for (let r = 0; r < numRows; r++) {
       const rowStartIndex = r * cols;
       const rowNodes = tierNodes.slice(rowStartIndex, rowStartIndex + cols);
-      const rowCount = rowNodes.length;
-      
-      const rowWidth = rowCount * NODE_WIDTH + (rowCount - 1) * HORIZONTAL_GAP;
-      const rowStartX = -(rowWidth / 2); // Centered at X = 0
-      const currentY = startY + r * SUB_ROW_GAP;
 
-      rowNodes.forEach((node, c) => {
+      const sizes = rowNodes.map(estimateNodeSize);
+      const totalRowWidth =
+        sizes.reduce((sum, s) => sum + s.w, 0) + (rowNodes.length - 1) * HORIZONTAL_GAP;
+      const maxRowHeight = Math.max(...sizes.map((s) => s.h), 150);
+
+      let cursorX = -(totalRowWidth / 2);
+      rowNodes.forEach((node, idx) => {
         positioned.push({
           ...node,
           position: {
-            x: Math.round(rowStartX + c * PITCH_X),
-            y: currentY
+            x: Math.round(cursorX),
+            y: Math.round(currentY)
           }
         });
+        cursorX += sizes[idx].w + HORIZONTAL_GAP;
       });
+
+      currentY += maxRowHeight + (r < numRows - 1 ? VERTICAL_ROW_GAP : TIER_EXTRA_GAP);
     }
 
-    const nextY = startY + (numRows - 1) * SUB_ROW_GAP + TIER_GAP;
-    return { positioned, nextY };
+    return { positioned, nextY: currentY };
   };
 
   // Position Tier 1 (Core) starting at Y = 80
