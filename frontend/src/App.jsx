@@ -50,6 +50,7 @@ import { IpamModal } from './components/IpamModal';
 import { TopologyManagerModal } from './components/TopologyManagerModal';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
+import { PopGroupOverlay } from './components/PopGroupOverlay';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
 import { PacketPathPanel } from './components/PacketPathPanel';
 import { calculateHierarchicalLayout } from './utils/hierarchicalLayout';
@@ -67,6 +68,7 @@ export default function App() {
   const [showManualLinkModal, setShowManualLinkModal] = useState(false);
   const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
   const [watchlistState, setWatchlistState] = useState({ open: false, tab: 'optical' });
+  const [selectedPop, setSelectedPop] = useState(null);
   const [editingManualEdge, setEditingManualEdge] = useState(null);
   const [globalViewMode, setGlobalViewMode] = useState(() => {
     try {
@@ -706,6 +708,31 @@ export default function App() {
     }
   }, [setNodes, fetchTopology]);
 
+  const handleUpdateNodeOverride = useCallback(async (nodeId, patch) => {
+    setNodes(prev =>
+      prev.map(n => {
+        if (n.id !== nodeId) return n;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            ...patch
+          }
+        };
+      })
+    );
+
+    try {
+      await fetch(`/api/topology/node-overrides/${encodeURIComponent(nodeId)}?topoId=${encodeURIComponent(activeTopologyIdRef.current)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+    } catch (err) {
+      console.error('Failed to save node override:', err);
+    }
+  }, [setNodes]);
+
   // Quick-remove a LibreNMS device from the currently active custom topology
   const handleRemoveDeviceFromTopology = useCallback(async (nodeId, label) => {
     const activeTopo = topologies.find(t => t.id === activeTopologyIdRef.current);
@@ -1039,6 +1066,12 @@ export default function App() {
         } else {
           isNodeDimmed = true;
         }
+      } else if (selectedPop) {
+        if ((n.data?.popGroup || '').trim() === selectedPop) {
+          isNodeHighlighted = true;
+        } else {
+          isNodeDimmed = true;
+        }
       } else if (selectedVlan) {
         const carriesVlan = (n.data?.ports || []).some(p => p.vlanId === selectedVlan);
         if (carriesVlan) {
@@ -1064,6 +1097,7 @@ export default function App() {
           connectedPortIds: layerConnectedPortIds,
           portConnections: layerPortConns,
           onUpdateNodeRole: handleUpdateNodeRole,
+          onUpdateNodeOverride: handleUpdateNodeOverride,
           onSimulateBlast: handleSimulateBlast,
           onTracePacket: handleTracePacket,
           onRemoveFromTopology:
@@ -1078,7 +1112,7 @@ export default function App() {
         }
       };
     });
-  }, [visibleSourceNodes, selectedVlan, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, connectingFromNodeId, handleUpdateNodeRole, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
+  }, [visibleSourceNodes, selectedVlan, selectedPop, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, connectingFromNodeId, handleUpdateNodeRole, handleUpdateNodeOverride, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
 
   // Style edges dynamically: Layer filter + Parallel offset grouping + Click selection + VLAN tracing
   const displayEdges = useMemo(() => {
@@ -1252,6 +1286,8 @@ export default function App() {
             handleFocusLink(edge);
           }}
           onOpenWatchlist={(tab) => setWatchlistState({ open: true, tab })}
+          selectedPop={selectedPop}
+          onSelectPop={(pop) => setSelectedPop(prev => prev === pop ? null : pop)}
         />
       )}
 
@@ -1377,6 +1413,7 @@ export default function App() {
             }}
           >
             <Background color="#1e293b" gap={24} size={1.5} />
+            <PopGroupOverlay nodes={visibleSourceNodes} selectedPop={selectedPop} />
             
             {/* Desktop Controls */}
             {!kioskMode && (

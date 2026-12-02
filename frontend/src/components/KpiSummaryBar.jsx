@@ -28,6 +28,8 @@ export const KpiSummaryBar = ({
   onSelectEdge,
   onToggleTrafficHeatmap,
   onOpenWatchlist,
+  selectedPop = null,
+  onSelectPop,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -42,7 +44,13 @@ export const KpiSummaryBar = ({
     let opticalAlertCount = 0;
     let worstOptical = null; // { node, portName, rxPower }
 
+    const popCounts = new Map();
+
     for (const node of deviceNodes) {
+      const popName = (node.data?.popGroup || '').trim();
+      if (popName) {
+        popCounts.set(popName, (popCounts.get(popName) || 0) + 1);
+      }
       const isUp = node.data?.status === 'up';
       if (isUp) {
         upDevices.push(node);
@@ -124,6 +132,7 @@ export const KpiSummaryBar = ({
       peakEdge,
       peakUtil: peakUtil >= 0 ? peakUtil : 0,
       totalTrafficBps,
+      popList: Array.from(popCounts.entries()),
     };
   }, [nodes, edges]);
 
@@ -291,6 +300,30 @@ export const KpiSummaryBar = ({
             </span>
           )}
         </button>
+
+        {/* POP / Area Quick Filter Pills */}
+        {stats.popList.length > 0 && onSelectPop && (
+          <div className="flex items-center gap-1 pl-1 border-l border-slate-800 shrink-0">
+            {stats.popList.map(([popName, count]) => {
+              const active = selectedPop === popName;
+              return (
+                <button
+                  key={popName}
+                  type="button"
+                  onClick={() => onSelectPop(popName)}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition shrink-0 ${
+                    active
+                      ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-cyan-500/40'
+                  }`}
+                  title={`Filter / sorot area ${popName}`}
+                >
+                  {popName} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Right Workspace Badge, Watchlist Shortcuts & Collapse */}

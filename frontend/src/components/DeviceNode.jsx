@@ -18,11 +18,17 @@ import {
   ShieldAlert,
   Route,
   Cloud,
-  Trash2
+  Trash2,
+  Wrench,
+  MapPin
 } from 'lucide-react';
 
 export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
   const [showOnlyPhysical, setShowOnlyPhysical] = useState(true);
+  const [showTagEditor, setShowTagEditor] = useState(false);
+  const [draftPop, setDraftPop] = useState('');
+  const [draftMaint, setDraftMaint] = useState(false);
+  const [draftNote, setDraftNote] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [isCtrlDown, setIsCtrlDown] = useState(false);
   const [isExpanded, setIsExpanded] = useState(data.isExpanded ?? false);
@@ -294,6 +300,29 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
                 <ShieldAlert size={13} />
               </button>
             )}
+            {data.onUpdateNodeOverride && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDraftPop(data.popGroup || '');
+                  setDraftMaint(Boolean(data.maintenanceMode));
+                  setDraftNote(data.maintenanceNote || '');
+                  setShowTagEditor((prev) => !prev);
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className={`nodrag p-1 rounded transition-colors ${
+                  data.maintenanceMode
+                    ? 'text-amber-300 bg-amber-950/60 hover:bg-amber-900/70'
+                    : data.popGroup
+                    ? 'text-cyan-300 hover:bg-cyan-950/50'
+                    : 'text-slate-400 hover:text-cyan-300 hover:bg-slate-800'
+                }`}
+                title="Atur POP/Area & Status Maintenance perangkat"
+              >
+                <Wrench size={13} />
+              </button>
+            )}
             {data.onRemoveFromTopology && (
               <button
                 type="button"
@@ -310,6 +339,87 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
             )}
           </div>
         </div>
+
+        {/* POP Group & Maintenance Badges */}
+        {(data.popGroup || data.maintenanceMode) && (
+          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+            {data.popGroup && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-200 text-[9px] font-semibold">
+                <MapPin size={9} />
+                {data.popGroup}
+              </span>
+            )}
+            {data.maintenanceMode && (
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-500/50 text-amber-200 text-[9px] font-bold"
+                title={data.maintenanceNote || 'Sedang dalam maintenance'}
+              >
+                <Wrench size={9} />
+                MAINTENANCE{data.maintenanceNote ? `: ${data.maintenanceNote}` : ''}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Inline POP & Maintenance Editor */}
+        {showTagEditor && (
+          <div
+            className="nodrag mt-2 p-2 rounded-lg bg-slate-950/90 border border-slate-700 space-y-1.5 text-[10px]"
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={draftPop}
+                onChange={(e) => setDraftPop(e.target.value)}
+                placeholder="Nama POP / Area (mis. POP Taras)"
+                className="flex-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+            <label className="flex items-center gap-1.5 text-amber-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draftMaint}
+                onChange={(e) => setDraftMaint(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-900 text-amber-500"
+              />
+              <span>Tandai Under Maintenance</span>
+            </label>
+            {draftMaint && (
+              <input
+                type="text"
+                value={draftNote}
+                onChange={(e) => setDraftNote(e.target.value)}
+                placeholder="Catatan maintenance (mis. Splicing FO)"
+                className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              />
+            )}
+            <div className="flex items-center justify-end gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowTagEditor(false)}
+                className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  data.onUpdateNodeOverride?.(id, {
+                    popGroup: draftPop.trim(),
+                    maintenanceMode: draftMaint,
+                    maintenanceNote: draftMaint ? draftNote.trim() : '',
+                  });
+                  setShowTagEditor(false);
+                }}
+                className="px-2.5 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold"
+              >
+                Simpan
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Hardware & Optical summary */}
         <div className="mt-2.5 flex items-center justify-between text-[11px] bg-slate-950/60 px-2.5 py-1 rounded-md border border-slate-800/80">

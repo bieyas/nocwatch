@@ -21,7 +21,8 @@ import {
   ShieldAlert,
   EyeOff,
   Activity,
-  RefreshCw
+  RefreshCw,
+  Wrench
 } from 'lucide-react';
 
 function formatTraffic(bytesPerSec = 0) {
@@ -62,6 +63,8 @@ export const LinkInspectorHUD = ({
   const [graphEnd, setGraphEnd] = useState('source');
   const [graphTick, setGraphTick] = useState(0);
   const [graphError, setGraphError] = useState(false);
+  const [editingMaint, setEditingMaint] = useState(false);
+  const [draftMaintNote, setDraftMaintNote] = useState('');
 
   if (!edge) return null;
 
@@ -85,6 +88,8 @@ export const LinkInspectorHUD = ({
     committedMbps = null,
     vlanTransport = '',
     verifiedPhysical = false,
+    maintenanceMode = false,
+    maintenanceNote = '',
     label = '',
     notes = '',
     healthStatus = 'online',
@@ -503,6 +508,25 @@ export const LinkInspectorHUD = ({
               </button>
             )}
 
+            {onUpdateEdgeOverride && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftMaintNote(maintenanceNote || '');
+                  setEditingMaint((prev) => !prev);
+                }}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold transition-colors ${
+                  maintenanceMode
+                    ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                }`}
+                title="Tandai link sedang maintenance / tambahkan catatan insiden"
+              >
+                <Wrench size={10} />
+                <span>{maintenanceMode ? 'Under Maintenance' : 'Maintenance'}</span>
+              </button>
+            )}
+
             {!isManual && onUpdateEdgeOverride && (
               <>
                 <button
@@ -608,6 +632,58 @@ export const LinkInspectorHUD = ({
                 className="px-2 py-1 rounded bg-slate-800 hover:bg-rose-950 text-rose-300 border border-rose-800/50"
               >
                 Reset
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Maintenance Banner & Inline Editor */}
+        {maintenanceMode && !editingMaint && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/60 border border-amber-600/50 text-amber-200 text-[11px] flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <Wrench size={12} className="text-amber-400 shrink-0" />
+              <span>
+                <strong>Maintenance:</strong> {maintenanceNote || 'Sedang dalam pemeliharaan NOC'}
+              </span>
+            </span>
+          </div>
+        )}
+
+        {editingMaint && onUpdateEdgeOverride && (
+          <div className="p-2.5 rounded-xl bg-slate-950/90 border border-amber-700/50 flex items-center gap-2 flex-wrap text-[11px]">
+            <input
+              type="text"
+              value={draftMaintNote}
+              onChange={(e) => setDraftMaintNote(e.target.value)}
+              placeholder="Catatan insiden / maintenance (mis. Splicing KM 4)"
+              className="flex-1 min-w-[180px] px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-white placeholder-slate-500"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateEdgeOverride(edge.id, {
+                  maintenanceMode: true,
+                  maintenanceNote: draftMaintNote.trim(),
+                });
+                setEditingMaint(false);
+              }}
+              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold"
+            >
+              Aktifkan Maintenance
+            </button>
+            {maintenanceMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateEdgeOverride(edge.id, {
+                    maintenanceMode: false,
+                    maintenanceNote: '',
+                  });
+                  setEditingMaint(false);
+                }}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-emerald-950 text-emerald-300 border border-emerald-700/50"
+              >
+                Selesai
               </button>
             )}
           </div>

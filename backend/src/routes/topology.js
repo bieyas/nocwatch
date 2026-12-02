@@ -166,6 +166,9 @@ topologyRouter.get('/', async (req, res) => {
           hardware: dev.hardware || (deviceRole === 'switch' ? 'MikroTik CRS/Switch' : isMikrotik ? 'MikroTik Router' : (isOLT ? 'EPON/GPON OLT' : dev.os)),
           deviceRole,
           roleSource,
+          popGroup: nodeOverride?.popGroup || '',
+          maintenanceMode: Boolean(nodeOverride?.maintenanceMode),
+          maintenanceNote: nodeOverride?.maintenanceNote || '',
           status: dev.status === 1 ? 'up' : 'down',
           uptime: dev.uptime || 0,
           lastPolled: dev.last_polled || null,
@@ -472,6 +475,8 @@ topologyRouter.get('/', async (req, res) => {
           vlanTransport: ov.vlanTransport !== undefined ? ov.vlanTransport : (e.data?.vlanTransport || ''),
           hidden: Boolean(ov.hidden),
           verifiedPhysical: Boolean(ov.verifiedPhysical),
+          maintenanceMode: Boolean(ov.maintenanceMode),
+          maintenanceNote: ov.maintenanceNote !== undefined ? ov.maintenanceNote : (e.data?.maintenanceNote || ''),
           routingStyle: ov.routingStyle || e.data?.routingStyle || null,
           waypoints: Array.isArray(ov.waypoints) ? ov.waypoints : (e.data?.waypoints || [])
         }
