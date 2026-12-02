@@ -19,7 +19,9 @@ import {
   GitCommitHorizontal,
   RotateCcw,
   ShieldAlert,
-  EyeOff
+  EyeOff,
+  Activity,
+  RefreshCw
 } from 'lucide-react';
 
 function formatTraffic(bytesPerSec = 0) {
@@ -55,6 +57,11 @@ export const LinkInspectorHUD = ({
   const [draftProvider, setDraftProvider] = useState('Bilqis');
   const [draftCid, setDraftCid] = useState('');
   const [draftCir, setDraftCir] = useState('');
+  const [showGraph, setShowGraph] = useState(false);
+  const [graphRange, setGraphRange] = useState('24h');
+  const [graphEnd, setGraphEnd] = useState('source');
+  const [graphTick, setGraphTick] = useState(0);
+  const [graphError, setGraphError] = useState(false);
 
   if (!edge) return null;
 
@@ -96,6 +103,15 @@ export const LinkInspectorHUD = ({
 
   const sourceDevName = sourceNode?.data?.sysName || sourceNode?.data?.label || source;
   const targetDevName = targetNode?.data?.sysName || targetNode?.data?.label || target;
+
+  const sourcePortId =
+    sourcePortMetrics?.port_id ||
+    (edge.sourceHandle?.startsWith('port-') ? edge.sourceHandle.replace('port-', '') : null);
+  const targetPortId =
+    targetPortMetrics?.port_id ||
+    (edge.targetHandle?.startsWith('port-') ? edge.targetHandle.replace('port-', '') : null);
+  const activeGraphPortId =
+    graphEnd === 'target' ? (targetPortId || sourcePortId) : (sourcePortId || targetPortId);
 
   const titleText = label
     ? label
@@ -620,6 +636,92 @@ export const LinkInspectorHUD = ({
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* LibreNMS Live Port Traffic Graph */}
+        {activeGraphPortId && (
+          <div className="pt-2 border-t border-slate-800/80 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setGraphError(false);
+                  setShowGraph((prev) => !prev);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                  showGraph
+                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50'
+                    : 'bg-slate-800/80 hover:bg-slate-800 text-slate-200 border-slate-700'
+                }`}
+              >
+                <Activity size={12} className="text-cyan-400" />
+                <span>{showGraph ? 'Sembunyikan Grafik Trafik' : 'Tampilkan Grafik Trafik (LibreNMS)'}</span>
+              </button>
+
+              {showGraph && (
+                <div className="flex items-center gap-1">
+                  {sourcePortId && targetPortId && (
+                    <select
+                      value={graphEnd}
+                      onChange={(e) => {
+                        setGraphError(false);
+                        setGraphEnd(e.target.value);
+                      }}
+                      className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] text-slate-200 focus:outline-none"
+                    >
+                      <option value="source">{sourceDevName}:{sourceLabel}</option>
+                      <option value="target">{targetDevName}:{targetLabel}</option>
+                    </select>
+                  )}
+                  {['6h', '24h', '7d'].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => {
+                        setGraphError(false);
+                        setGraphRange(r);
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono border transition ${
+                        graphRange === r
+                          ? 'bg-cyan-500/25 text-cyan-200 border-cyan-500/60'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGraphError(false);
+                      setGraphTick((t) => t + 1);
+                    }}
+                    className="p-1 rounded bg-slate-900 text-slate-400 hover:text-cyan-300 border border-slate-800"
+                    title="Refresh grafik"
+                  >
+                    <RefreshCw size={11} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {showGraph && (
+              <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950/90 p-1.5">
+                {graphError ? (
+                  <div className="py-4 text-center text-[11px] text-slate-400">
+                    Grafik LibreNMS untuk port #{activeGraphPortId} tidak tersedia saat ini.
+                  </div>
+                ) : (
+                  <img
+                    src={`/api/topology/ports/${encodeURIComponent(activeGraphPortId)}/graph?range=${graphRange}&t=${graphTick}`}
+                    alt={`Grafik Trafik Port ${activeGraphPortId}`}
+                    className="w-full h-auto rounded-lg"
+                    onError={() => setGraphError(true)}
+                  />
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

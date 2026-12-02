@@ -984,3 +984,52 @@ export function stopBackgroundPoller() {
     pollerTimer = null;
   }
 }
+
+/**
+ * Fetch port_bits RRD traffic graph image from LibreNMS for a given numeric port_id
+ */
+export async function fetchPortGraphImage(portId, range = '24h') {
+  if (!currentToken) {
+    throw new Error('LIBRENMS_TOKEN belum dikonfigurasi');
+  }
+
+  const cleanPortId = String(portId || '').replace(/^port-/, '').trim();
+  if (!/^\d+$/.test(cleanPortId)) {
+    throw new Error('portId tidak valid');
+  }
+
+  const rangeMap = {
+    '6h': '-6h',
+    '24h': '-24h',
+    '7d': '-7d',
+    '30d': '-30d'
+  };
+  const from = rangeMap[range] || '-24h';
+
+  const params = new URLSearchParams({
+    from,
+    to: 'now',
+    width: '640',
+    height: '220',
+    legend: 'yes'
+  });
+
+  const url = `${currentUrl}/api/v0/ports/${cleanPortId}/port_bits?${params.toString()}`;
+  const res = await fetch(url, {
+    headers: {
+      'X-Auth-Token': currentToken
+    },
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (!res.ok) {
+    throw new Error(`LibreNMS graph error ${res.status}: ${res.statusText}`);
+  }
+
+  const contentType = res.headers.get('content-type') || 'image/png';
+  const arrayBuf = await res.arrayBuffer();
+  return {
+    contentType,
+    buffer: Buffer.from(arrayBuf)
+  };
+}

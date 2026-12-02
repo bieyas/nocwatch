@@ -27,6 +27,7 @@ export const KpiSummaryBar = ({
   onFocusDevice,
   onSelectEdge,
   onToggleTrafficHeatmap,
+  onOpenWatchlist,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -292,8 +293,30 @@ export const KpiSummaryBar = ({
         </button>
       </div>
 
-      {/* Right Workspace Badge & Collapse */}
+      {/* Right Workspace Badge, Watchlist Shortcuts & Collapse */}
       <div className="flex items-center gap-2 shrink-0">
+        {onOpenWatchlist && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onOpenWatchlist('optical')}
+              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-orange-950/50 border border-slate-800 hover:border-orange-500/40 text-[11px] font-semibold text-orange-300 flex items-center gap-1 transition"
+              title="Buka SFP / DOM Watchlist"
+            >
+              <Radio size={11} />
+              <span className="hidden sm:inline">Watchlist SFP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenWatchlist('traffic')}
+              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-cyan-950/50 border border-slate-800 hover:border-cyan-500/40 text-[11px] font-semibold text-cyan-300 flex items-center gap-1 transition"
+              title="Buka Top Utilized Links"
+            >
+              <Activity size={11} />
+              <span className="hidden sm:inline">Top Traffic</span>
+            </button>
+          </div>
+        )}
         {activeTopo && (
           <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[11px] text-slate-400">
             <Sparkles size={11} className="text-cyan-400" />

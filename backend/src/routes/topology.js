@@ -1,5 +1,5 @@
 import express from 'express';
-import { getTopologyData } from '../services/librenms.js';
+import { getTopologyData, fetchPortGraphImage } from '../services/librenms.js';
 import { analyzeDeviceDependencies, evaluateLinkHealth } from '../services/linkHealth.js';
 import { getIncidentSummary } from '../services/incidentLog.js';
 import {
@@ -732,5 +732,22 @@ topologyRouter.post('/custom-nodes', async (req, res) => {
     res.json({ success: true, customNodes: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/topology/ports/:portId/graph?range=6h|24h|7d|30d
+ * Proxy LibreNMS port_bits RRD traffic graph safely without exposing API token
+ */
+topologyRouter.get('/ports/:portId/graph', async (req, res) => {
+  try {
+    const { portId } = req.params;
+    const range = String(req.query.range || '24h');
+    const { contentType, buffer } = await fetchPortGraphImage(portId, range);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.send(buffer);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
   }
 });

@@ -49,6 +49,7 @@ import { IncidentHistoryModal } from './components/IncidentHistoryModal';
 import { IpamModal } from './components/IpamModal';
 import { TopologyManagerModal } from './components/TopologyManagerModal';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
+import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
 import { PacketPathPanel } from './components/PacketPathPanel';
 import { calculateHierarchicalLayout } from './utils/hierarchicalLayout';
@@ -65,6 +66,7 @@ export default function App() {
   const [showLinkMatrix, setShowLinkMatrix] = useState(false);
   const [showManualLinkModal, setShowManualLinkModal] = useState(false);
   const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
+  const [watchlistState, setWatchlistState] = useState({ open: false, tab: 'optical' });
   const [editingManualEdge, setEditingManualEdge] = useState(null);
   const [globalViewMode, setGlobalViewMode] = useState(() => {
     try {
@@ -1249,6 +1251,7 @@ export default function App() {
             setSelectedEdgeId(edge.id);
             handleFocusLink(edge);
           }}
+          onOpenWatchlist={(tab) => setWatchlistState({ open: true, tab })}
         />
       )}
 
@@ -1441,6 +1444,22 @@ export default function App() {
             <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-400/60 text-cyan-200 text-xs font-medium shadow-xl backdrop-blur animate-pulse">
               🔗 Lepaskan ke titik port perangkat tujuan untuk membuat link manual
             </div>
+          )}
+
+          {/* Right Slide-Over SFP / DOM & Top Traffic Watchlist Drawer */}
+          {!kioskMode && (
+            <OpticalWatchlistDrawer
+              isOpen={watchlistState.open}
+              initialTab={watchlistState.tab}
+              nodes={visibleSourceNodes}
+              edges={displayEdges}
+              onClose={() => setWatchlistState((prev) => ({ ...prev, open: false }))}
+              onFocusDevice={(dev) => handleFocusDeviceOnMap(dev)}
+              onSelectEdge={(edge) => {
+                setSelectedEdgeId(edge.id);
+                handleFocusLink(edge);
+              }}
+            />
           )}
 
           {/* Top-Right Kiosk Mode Exit Pill */}
