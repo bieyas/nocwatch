@@ -51,6 +51,10 @@ import { TopologyManagerModal } from './components/TopologyManagerModal';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
 import { PopGroupOverlay } from './components/PopGroupOverlay';
+import { Sidebar } from './components/layout/Sidebar';
+import { OverviewPage } from './pages/OverviewPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { usePersistedState } from './hooks/usePersistedState';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
 import { PacketPathPanel } from './components/PacketPathPanel';
 import { calculateHierarchicalLayout } from './utils/hierarchicalLayout';
@@ -69,6 +73,11 @@ export default function App() {
   const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
   const [watchlistState, setWatchlistState] = useState({ open: false, tab: 'optical' });
   const [selectedPop, setSelectedPop] = useState(null);
+  const [defaultLandingPage, setDefaultLandingPage] = usePersistedState('noc_default_page', 'topology');
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('noc_sidebar_collapsed', false);
+  const [activePage, setActivePage] = useState(() =>
+    defaultLandingPage === 'overview' ? 'overview' : 'topology'
+  );
   const [editingManualEdge, setEditingManualEdge] = useState(null);
   const [globalViewMode, setGlobalViewMode] = useState(() => {
     try {
@@ -1272,24 +1281,93 @@ export default function App() {
       />
       )}
 
-      {/* Interactive KPI Summary Bar (hidden in Kiosk Mode) */}
-      {!kioskMode && (
-        <KpiSummaryBar
-          nodes={visibleSourceNodes}
-          edges={displayEdges}
-          activeTopo={topologies.find(t => t.id === activeTopologyId) || null}
-          showTrafficHeatmap={showTrafficHeatmap}
-          onToggleTrafficHeatmap={() => setShowTrafficHeatmap(prev => !prev)}
-          onFocusDevice={(dev) => handleFocusDeviceOnMap(dev)}
-          onSelectEdge={(edge) => {
-            setSelectedEdgeId(edge.id);
-            handleFocusLink(edge);
-          }}
-          onOpenWatchlist={(tab) => setWatchlistState({ open: true, tab })}
-          selectedPop={selectedPop}
-          onSelectPop={(pop) => setSelectedPop(prev => prev === pop ? null : pop)}
-        />
-      )}
+      {/* Workspace Shell: Left Sidebar + Right Content */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {!kioskMode && (
+          <Sidebar
+            activePage={activePage}
+            onSelectPage={(pageId) => setActivePage(pageId)}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            badges={{
+              downDevices: visibleSourceNodes.filter((n) => (!n.type || n.type === 'deviceNode') && n.data?.status !== 'up').length,
+              opticalAlerts: visibleSourceNodes.reduce(
+                (acc, n) =>
+                  acc +
+                  (n.data?.ports || []).filter((p) => p?.optical?.rxPower != null && p.optical.rxPower !== 0 && p.optical.rxPower < -20).length,
+                0
+              ),
+            }}
+            onOpenWatchlist={(tab) => {
+              setActivePage('topology');
+              setWatchlistState({ open: true, tab });
+            }}
+            onOpenIncidentHistory={() => setShowIncidentModal(true)}
+            onOpenLinkMatrix={() => setShowLinkMatrix(true)}
+            onOpenIpam={() => {
+              setIpamInitialSearch('');
+              setShowIpamModal(true);
+            }}
+          />
+        )}
+
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {activePage === 'overview' && !kioskMode ? (
+            <OverviewPage
+              nodes={visibleSourceNodes}
+              edges={displayEdges}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onOpenTopology={() => setActivePage('topology')}
+              onFocusDeviceOnTopology={(dev) => {
+                setActivePage('topology');
+                handleFocusDeviceOnMap(dev);
+              }}
+              onSelectEdgeOnTopology={(edge) => {
+                setActivePage('topology');
+                setSelectedEdgeId(edge.id);
+                handleFocusLink(edge);
+              }}
+            />
+          ) : activePage === 'settings' && !kioskMode ? (
+            <SettingsPage
+              defaultLandingPage={defaultLandingPage}
+              onChangeDefaultLandingPage={(page) => setDefaultLandingPage(page)}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
+              globalViewMode={globalViewMode}
+              onToggleViewMode={() => setGlobalViewMode((prev) => (prev === 'compact' ? 'detailed' : 'compact'))}
+              topologies={topologies}
+              activeTopologyId={activeTopologyId}
+              onSelectTopology={(nextId) => {
+                setActiveTopologyId(nextId);
+                try { localStorage.setItem('noc_active_topology', nextId); } catch {}
+                hasInitialFitRef.current = false;
+                fetchTopology(false, nextId);
+              }}
+              onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
+              onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
+              onOpenLibreNmsModal={() => setShowSettingsModal(true)}
+            />
+          ) : (
+            <>
+              {/* Interactive KPI Summary Bar (hidden in Kiosk Mode) */}
+              {!kioskMode && (
+                <KpiSummaryBar
+                  nodes={visibleSourceNodes}
+                  edges={displayEdges}
+                  activeTopo={topologies.find(t => t.id === activeTopologyId) || null}
+                  showTrafficHeatmap={showTrafficHeatmap}
+                  onToggleTrafficHeatmap={() => setShowTrafficHeatmap(prev => !prev)}
+                  onFocusDevice={(dev) => handleFocusDeviceOnMap(dev)}
+                  onSelectEdge={(edge) => {
+                    setSelectedEdgeId(edge.id);
+                    handleFocusLink(edge);
+                  }}
+                  onOpenWatchlist={(tab) => setWatchlistState({ open: true, tab })}
+                  selectedPop={selectedPop}
+                  onSelectPop={(pop) => setSelectedPop(prev => prev === pop ? null : pop)}
+                />
+              )}
 
       {/* Inline Dedicated Manual Cable Layer Workspace Bar */}
       {activeLayer === 'manual' && (
@@ -1704,6 +1782,10 @@ export default function App() {
           </div>
         )}
       </main>
+            </>
+          )}
+        </div>
+      </div>
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden h-14 bg-slate-900/95 backdrop-blur border-t border-slate-800 flex items-center justify-around z-30 shrink-0">
