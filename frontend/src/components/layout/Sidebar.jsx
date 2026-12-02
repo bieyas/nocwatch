@@ -21,7 +21,6 @@ export const Sidebar = ({
   onOpenLinkMatrix,
   onOpenIpam,
   onOpenIncidentHistory,
-  onOpenWatchlist,
 }) => {
   const mainItems = [
     {
@@ -36,23 +35,21 @@ export const Sidebar = ({
       label: 'Overview NOC',
       icon: LayoutDashboard,
     },
-  ];
-
-  const toolItems = [
     {
-      id: 'optical-tool',
-      label: 'SFP / DOM Watchlist',
+      id: 'optical',
+      label: 'SFP & Optical Audit',
       icon: Radio,
       badge: badges.opticalAlerts > 0 ? badges.opticalAlerts : null,
       badgeColor: 'bg-orange-500 text-slate-950',
-      onClick: () => onOpenWatchlist?.('optical'),
     },
     {
-      id: 'traffic-tool',
-      label: 'Top Utilized Links',
+      id: 'capacity',
+      label: 'Traffic & Capacity',
       icon: Gauge,
-      onClick: () => onOpenWatchlist?.('traffic'),
     },
+  ];
+
+  const toolItems = [
     {
       id: 'incidents-tool',
       label: 'Riwayat Insiden',

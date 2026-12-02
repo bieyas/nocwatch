@@ -53,6 +53,8 @@ import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
 import { PopGroupOverlay } from './components/PopGroupOverlay';
 import { Sidebar } from './components/layout/Sidebar';
 import { OverviewPage } from './pages/OverviewPage';
+import { OpticalPage } from './pages/OpticalPage';
+import { CapacityPage } from './pages/CapacityPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { usePersistedState } from './hooks/usePersistedState';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
@@ -1298,10 +1300,6 @@ export default function App() {
                 0
               ),
             }}
-            onOpenWatchlist={(tab) => {
-              setActivePage('topology');
-              setWatchlistState({ open: true, tab });
-            }}
             onOpenIncidentHistory={() => setShowIncidentModal(true)}
             onOpenLinkMatrix={() => setShowLinkMatrix(true)}
             onOpenIpam={() => {
@@ -1322,6 +1320,26 @@ export default function App() {
                 setActivePage('topology');
                 handleFocusDeviceOnMap(dev);
               }}
+              onSelectEdgeOnTopology={(edge) => {
+                setActivePage('topology');
+                setSelectedEdgeId(edge.id);
+                handleFocusLink(edge);
+              }}
+            />
+          ) : activePage === 'optical' && !kioskMode ? (
+            <OpticalPage
+              nodes={visibleSourceNodes}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onFocusDeviceOnTopology={(dev) => {
+                setActivePage('topology');
+                handleFocusDeviceOnMap(dev);
+              }}
+            />
+          ) : activePage === 'capacity' && !kioskMode ? (
+            <CapacityPage
+              nodes={visibleSourceNodes}
+              edges={displayEdges}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
               onSelectEdgeOnTopology={(edge) => {
                 setActivePage('topology');
                 setSelectedEdgeId(edge.id);
