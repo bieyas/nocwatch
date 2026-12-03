@@ -23,6 +23,8 @@ export const CapacityPage = ({
 }) => {
   const [search, setSearch] = useState('');
   const [utilFilter, setUtilFilter] = useState('all'); // 'all' | 'high50' | 'sat80' | 'metro'
+  const [minMbpsFilter, setMinMbpsFilter] = useState('all'); // 'all' | '100' | '500' | '1000'
+  const [sortBy, setSortBy] = useState('mbps'); // 'mbps' | 'pct'
   const [mediaFilter, setMediaFilter] = useState('all');
   const [graphModal, setGraphModal] = useState(null); // { portId, title, range, tick, error }
 
@@ -45,7 +47,7 @@ export const CapacityPage = ({
       const tgtName = nodeNameMap.get(edge.target) || edge.target;
       const t = edge.data?.traffic || null;
       const util = Number(t?.utilizationPct || 0);
-      const maxBps = Number(t?.maxBps || 0);
+      const maxBps = Number(t?.peakBps ?? t?.maxBps ?? 0);
       const mediaType = edge.data?.mediaType || 'copper';
       const cirMbps = edge.data?.committedMbps || null;
       const circuitId = edge.data?.circuitId || '';
@@ -73,13 +75,17 @@ export const CapacityPage = ({
         circuitId,
         util,
         maxBps,
-        trafficLabel: t?.trafficLabel || '-',
+        trafficLabel: maxBps > 0 ? formatBps(maxBps) : (t?.trafficLabel || '-'),
         healthStatus: edge.data?.healthStatus || 'online',
         portId: sourcePortId || targetPortId || null,
       };
     });
 
-    list.sort((a, b) => b.util - a.util || b.maxBps - a.maxBps);
+    list.sort((a, b) =>
+      sortBy === 'mbps'
+        ? b.maxBps - a.maxBps || b.util - a.util
+        : b.util - a.util || b.maxBps - a.maxBps
+    );
 
     return {
       rows: list,
@@ -91,14 +97,16 @@ export const CapacityPage = ({
         totalMaxBps,
       },
     };
-  }, [edges, nodeNameMap]);
+  }, [edges, nodeNameMap, sortBy]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const minBps = minMbpsFilter === 'all' ? 0 : Number(minMbpsFilter) * 1_000_000;
     return rows.filter((r) => {
       if (utilFilter === 'sat80' && r.util < 80) return false;
       if (utilFilter === 'high50' && r.util < 50) return false;
       if (utilFilter === 'metro' && r.mediaType !== 'metro-e') return false;
+      if (minBps > 0 && r.maxBps < minBps) return false;
       if (mediaFilter !== 'all' && r.mediaType !== mediaFilter) return false;
       if (!q) return true;
       return (
@@ -109,7 +117,7 @@ export const CapacityPage = ({
         r.circuitId.toLowerCase().includes(q)
       );
     });
-  }, [rows, search, utilFilter, mediaFilter]);
+  }, [rows, search, utilFilter, minMbpsFilter, mediaFilter]);
 
   return (
     <div className="flex-1 h-full overflow-y-auto bg-slate-950 p-4 md:p-6 space-y-4">
@@ -245,6 +253,26 @@ export const CapacityPage = ({
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
           />
         </div>
+
+        <select
+          value={minMbpsFilter}
+          onChange={(e) => setMinMbpsFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+        >
+          <option value="all">Semua Kecepatan</option>
+          <option value="100">&ge; 100 Mbps</option>
+          <option value="500">&ge; 500 Mbps</option>
+          <option value="1000">&ge; 1 Gbps</option>
+        </select>
+
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value)}
+          className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-cyan-300 font-semibold focus:outline-none focus:border-cyan-500"
+        >
+          <option value="mbps">Urutkan: Mbps / Gbps</option>
+          <option value="pct">Urutkan: % Utilisasi</option>
+        </select>
 
         <select
           value={mediaFilter}

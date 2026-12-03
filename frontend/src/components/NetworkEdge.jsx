@@ -232,7 +232,7 @@ export const NetworkEdge = memo(({
     !isDimmed &&
     showTrafficHeatmap &&
     traffic?.trafficLabel &&
-    (traffic?.utilizationPct >= 1 || traffic?.maxBps > 0);
+    (traffic?.utilizationPct >= 1 || (traffic?.peakBps ?? traffic?.maxBps ?? 0) > 0);
   const showMetroPill = !isEdgeActive && !showAlertPill && !showTrafficPill && !isDimmed && mediaType === 'metro-e';
   const showCustomPill = !isEdgeActive && !showAlertPill && !showTrafficPill && !showMetroPill && !isDimmed && isManual && showManualLabel && label;
 

@@ -90,6 +90,8 @@ export const KpiSummaryBar = ({
 
     let peakEdge = null;
     let peakUtil = -1;
+    let peakRateEdge = null;
+    let peakRateBps = 0;
     let totalTrafficBps = 0;
 
     for (const edge of edges) {
@@ -107,11 +109,15 @@ export const KpiSummaryBar = ({
       const traffic = edge.data?.traffic;
       if (traffic) {
         const util = Number(traffic.utilizationPct || 0);
-        const maxBps = Number(traffic.maxBps || 0);
-        totalTrafficBps += maxBps;
+        const rateBps = Number(traffic.peakBps ?? traffic.maxBps ?? 0);
+        totalTrafficBps += rateBps;
         if (util > peakUtil) {
           peakUtil = util;
           peakEdge = edge;
+        }
+        if (rateBps > peakRateBps) {
+          peakRateBps = rateBps;
+          peakRateEdge = edge;
         }
       }
     }
@@ -131,8 +137,9 @@ export const KpiSummaryBar = ({
       opticalTotal,
       opticalAlertCount,
       worstOptical,
-      peakEdge,
+      peakEdge: peakEdge || peakRateEdge,
       peakUtil: peakUtil >= 0 ? peakUtil : 0,
+      peakRateBps,
       totalTrafficBps,
       popList: Array.from(popCounts.entries()),
     };
@@ -294,7 +301,7 @@ export const KpiSummaryBar = ({
           <Gauge size={13} className={stats.peakUtil >= 80 ? 'text-rose-400' : stats.peakUtil >= 50 ? 'text-amber-400' : 'text-cyan-400'} />
           <span className="text-slate-400">Peak:</span>
           <span className={`font-bold font-mono ${stats.peakUtil >= 80 ? 'text-rose-400' : stats.peakUtil >= 50 ? 'text-amber-300' : 'text-cyan-300'}`}>
-            {stats.peakUtil.toFixed(1)}%
+            {stats.peakRateBps > 0 ? `${formatBps(stats.peakRateBps)} (${stats.peakUtil.toFixed(1)}%)` : `${stats.peakUtil.toFixed(1)}%`}
           </span>
           {stats.totalTrafficBps > 0 && (
             <span className="hidden xl:inline text-[11px] text-slate-400 font-mono">

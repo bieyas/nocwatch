@@ -67,16 +67,16 @@ export const OverviewPage = ({
 
     const nodeNameMap = new Map(nodes.map((n) => [n.id, n.data?.sysName || n.data?.hostname || n.id]));
     const trafficLinks = edges
-      .filter((e) => e.data?.traffic && (e.data.traffic.maxBps > 0 || e.data.traffic.utilizationPct > 0))
+      .filter((e) => e.data?.traffic && ((e.data.traffic.peakBps ?? e.data.traffic.maxBps ?? 0) > 0 || e.data.traffic.utilizationPct > 0))
       .map((e) => ({
         edge: e,
         srcName: nodeNameMap.get(e.source) || e.source,
         tgtName: nodeNameMap.get(e.target) || e.target,
         util: Number(e.data.traffic.utilizationPct || 0),
         label: e.data.traffic.trafficLabel || '',
-        maxBps: Number(e.data.traffic.maxBps || 0),
+        maxBps: Number(e.data.traffic.peakBps ?? e.data.traffic.maxBps ?? 0),
       }))
-      .sort((a, b) => b.util - a.util);
+      .sort((a, b) => b.maxBps - a.maxBps || b.util - a.util);
 
     const degradedEdges = edges.filter((e) => e.data?.healthStatus === 'degraded').length;
     const offlineEdges = edges.filter((e) => e.data?.healthStatus === 'offline').length;

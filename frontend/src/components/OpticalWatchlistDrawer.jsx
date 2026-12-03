@@ -35,6 +35,7 @@ export const OpticalWatchlistDrawer = ({
 }) => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [trafficSortBy, setTrafficSortBy] = useState('mbps'); // 'mbps' | 'pct'
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -101,12 +102,13 @@ export const OpticalWatchlistDrawer = ({
   const trafficRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return edges
-      .filter((e) => e.data?.traffic && (e.data.traffic.maxBps > 0 || e.data.traffic.utilizationPct > 0))
+      .filter((e) => e.data?.traffic && ((e.data.traffic.peakBps ?? e.data.traffic.maxBps ?? 0) > 0 || e.data.traffic.utilizationPct > 0))
       .map((edge) => {
         const srcName = nodeNameMap.get(edge.source) || edge.source;
         const tgtName = nodeNameMap.get(edge.target) || edge.target;
         const t = edge.data.traffic;
         const util = Number(t.utilizationPct || 0);
+        const peakBps = Number(t.peakBps ?? t.maxBps ?? 0);
         return {
           edge,
           srcName,
@@ -115,6 +117,7 @@ export const OpticalWatchlistDrawer = ({
           tgtPort: edge.data?.targetLabel || '',
           trafficLabel: t.trafficLabel || '',
           util,
+          peakBps,
           tier: t.trafficTier || 'normal',
           cirMbps: edge.data?.committedMbps || null,
           mediaType: edge.data?.mediaType || 'copper',
@@ -129,8 +132,12 @@ export const OpticalWatchlistDrawer = ({
           row.tgtPort.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => b.util - a.util);
-  }, [edges, nodeNameMap, search]);
+      .sort((a, b) =>
+        trafficSortBy === 'mbps'
+          ? b.peakBps - a.peakBps || b.util - a.util
+          : b.util - a.util || b.peakBps - a.peakBps
+      );
+  }, [edges, nodeNameMap, search, trafficSortBy]);
 
   if (!isOpen) return null;
 
@@ -207,7 +214,7 @@ export const OpticalWatchlistDrawer = ({
             className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
           />
         </div>
-        {activeTab === 'optical' && (
+        {activeTab === 'optical' ? (
           <button
             type="button"
             onClick={() => setOnlyAlerts((prev) => !prev)}
@@ -218,6 +225,15 @@ export const OpticalWatchlistDrawer = ({
             }`}
           >
             {onlyAlerts ? 'Alert Saja' : 'Semua'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setTrafficSortBy((prev) => (prev === 'mbps' ? 'pct' : 'mbps'))}
+            className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border bg-slate-900 border-slate-800 text-cyan-300 hover:border-cyan-500/50 transition shrink-0"
+            title="Ubah urutan berdasarkan Mbps atau Persentase Utilisasi"
+          >
+            Sort: {trafficSortBy === 'mbps' ? 'Mbps' : '%'}
           </button>
         )}
       </div>
