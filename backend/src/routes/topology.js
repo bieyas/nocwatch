@@ -1,5 +1,5 @@
 import express from 'express';
-import { getTopologyData, fetchPortGraphImage, getCachedRoutedPortIds } from '../services/librenms.js';
+import { getTopologyData, fetchPortGraphImage, getCachedRoutedPortIds, getLibreConfig } from '../services/librenms.js';
 import { analyzeDeviceDependencies, evaluateLinkHealth } from '../services/linkHealth.js';
 import { getIncidentSummary } from '../services/incidentLog.js';
 import {
@@ -500,6 +500,7 @@ topologyRouter.get('/', async (req, res) => {
 
     res.json({
       success: true,
+      librenmsUrl: getLibreConfig().url || '',
       topologyMeta: topoMeta,
       availableDevices,
       nodes: allNodes,

@@ -125,6 +125,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [livePolling, setLivePolling] = useState(true);
   const [cacheMeta, setCacheMeta] = useState(null);
+  const [librenmsUrl, setLibrenmsUrl] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
   const [reactFlowInstance, setReactFlowInstance] = useState(null);
   const reactFlowInstanceRef = useRef(null);
@@ -261,6 +262,9 @@ export default function App() {
       }
       setStats(data.stats || { totalDevices: 0, totalAutoEdges: 0, totalManualEdges: 0 });
       setCacheMeta(data.cacheMeta || null);
+      if (data.librenmsUrl) {
+        setLibrenmsUrl(data.librenmsUrl);
+      }
       setReconnecting(false);
 
       // Restore saved viewport (zoom/pan) if available, otherwise fitView once on initial load
@@ -2117,6 +2121,7 @@ export default function App() {
           onFocusDevice={handleFocusDeviceOnMap}
           edges={edges}
           allDevices={nodes}
+          librenmsUrl={librenmsUrl}
         />
       )}
 
