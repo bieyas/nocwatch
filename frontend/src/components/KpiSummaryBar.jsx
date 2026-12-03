@@ -301,7 +301,7 @@ export const KpiSummaryBar = ({
           <Gauge size={13} className={stats.peakUtil >= 80 ? 'text-rose-400' : stats.peakUtil >= 50 ? 'text-amber-400' : 'text-cyan-400'} />
           <span className="text-slate-400">Peak:</span>
           <span className={`font-bold font-mono ${stats.peakUtil >= 80 ? 'text-rose-400' : stats.peakUtil >= 50 ? 'text-amber-300' : 'text-cyan-300'}`}>
-            {stats.peakRateBps > 0 ? `${formatBps(stats.peakRateBps)} (${stats.peakUtil.toFixed(1)}%)` : `${stats.peakUtil.toFixed(1)}%`}
+            {stats.peakUtil.toFixed(1)}%
           </span>
           {stats.totalTrafficBps > 0 && (
             <span className="hidden xl:inline text-[11px] text-slate-400 font-mono">

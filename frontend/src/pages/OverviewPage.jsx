@@ -76,7 +76,7 @@ export const OverviewPage = ({
         label: e.data.traffic.trafficLabel || '',
         maxBps: Number(e.data.traffic.peakBps ?? e.data.traffic.maxBps ?? 0),
       }))
-      .sort((a, b) => b.maxBps - a.maxBps || b.util - a.util);
+      .sort((a, b) => b.util - a.util);
 
     const degradedEdges = edges.filter((e) => e.data?.healthStatus === 'degraded').length;
     const offlineEdges = edges.filter((e) => e.data?.healthStatus === 'offline').length;
