@@ -28,6 +28,7 @@ let pollerTimer = null;
 const transceiverCache = new Map(); // port_id -> { vendor, model, serial, wavelength }
 let transceiverLastFetched = 0;
 let transceiverRefreshing = false;
+const portBaselineMap = new Map(); // port_id -> { emaUtilPct, lastUtilPct, suddenSpike }
 
 export function getLibreConfig() {
   const maskedToken = currentToken ? `${currentToken.slice(0, 6)}••••••••${currentToken.slice(-4)}` : '';
@@ -169,6 +170,27 @@ export async function getDevices() {
  * Map a raw LibreNMS port row into normalized port object
  */
 function mapPortRow(p) {
+  const ifSpeed = Number(p.ifSpeed || 0);
+  const inRate = Number(p.ifInOctets_rate || 0);
+  const outRate = Number(p.ifOutOctets_rate || 0);
+  const curUtilPct = ifSpeed > 0 ? (Math.max(inRate, outRate) * 8 * 100) / ifSpeed : 0;
+
+  const pidKey = String(p.port_id);
+  const prevBase = portBaselineMap.get(pidKey);
+  let suddenSpike = false;
+  let baselineUtilPct = Number(curUtilPct.toFixed(1));
+
+  if (prevBase) {
+    baselineUtilPct = Number(prevBase.emaUtilPct.toFixed(1));
+    if (curUtilPct >= 70 && curUtilPct - prevBase.emaUtilPct >= 40) {
+      suddenSpike = true;
+    }
+    const nextEma = suddenSpike ? prevBase.emaUtilPct : prevBase.emaUtilPct * 0.7 + curUtilPct * 0.3;
+    portBaselineMap.set(pidKey, { emaUtilPct: nextEma, lastUtilPct: curUtilPct, suddenSpike });
+  } else {
+    portBaselineMap.set(pidKey, { emaUtilPct: curUtilPct, lastUtilPct: curUtilPct, suddenSpike: false });
+  }
+
   return {
     port_id: p.port_id,
     device_id: p.device_id,
@@ -177,7 +199,7 @@ function mapPortRow(p) {
     ifDescr: p.ifDescr || '',
     ifAlias: p.ifAlias || '',
     ifType: p.ifType || '',
-    ifSpeed: Number(p.ifSpeed || 0),
+    ifSpeed,
     ifDuplex: p.ifDuplex || null,
     ifOperStatus: p.ifOperStatus || 'unknown',
     ifAdminStatus: p.ifAdminStatus || 'up',
@@ -185,8 +207,10 @@ function mapPortRow(p) {
     ifOutErrors: Number(p.ifOutErrors || 0),
     ifInErrors_rate: Number(p.ifInErrors_rate || 0),
     ifOutErrors_rate: Number(p.ifOutErrors_rate || 0),
-    ifInOctets_rate: Number(p.ifInOctets_rate || 0),
-    ifOutOctets_rate: Number(p.ifOutOctets_rate || 0),
+    ifInOctets_rate: inRate,
+    ifOutOctets_rate: outRate,
+    suddenSpike,
+    baselineUtilPct,
     isPhysical: isPhysicalPort(p.ifName || p.ifDescr, p.ifType)
   };
 }
@@ -257,6 +281,20 @@ export async function getIpamResourcesBatch({ forceRefresh = false } = {}) {
   ipamCache = { addresses, networks, updatedAt: Date.now() };
   ipamCacheTs = Date.now();
   return ipamCache;
+}
+
+/**
+ * Return cached Set of port_id strings that hold routed L3 PTP (/30 or /31) IPv4 addresses
+ */
+export function getCachedRoutedPortIds() {
+  const routed = new Set();
+  for (const addr of ipamCache?.addresses || []) {
+    const plen = Number(addr.ipv4_prefixlen);
+    if ((plen === 30 || plen === 31) && addr.port_id) {
+      routed.add(String(addr.port_id));
+    }
+  }
+  return routed;
 }
 
 /**

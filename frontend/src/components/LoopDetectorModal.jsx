@@ -6,6 +6,8 @@ import {
   RefreshCw,
   Repeat,
   ShieldAlert,
+  ShieldCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 
@@ -15,6 +17,7 @@ export const LoopDetectorModal = ({
   analysis,
   onHighlightRing,
   onFocusDevice,
+  onToggleSafeRing,
 }) => {
   if (!isOpen) return null;
 
@@ -46,7 +49,7 @@ export const LoopDetectorModal = ({
                 Deteksi Ring Topologi &amp; Suspect Loop
               </h2>
               <p className="text-[11px] text-slate-400">
-                Analisis siklus L2/L3 pada Layer aktif dikombinasikan dengan anomali trafik &amp; error port LibreNMS.
+                Memisahkan batas Routed L3 (/30-/31), mengkorelasikan spike trafik mendadak, error, dan riwayat flapping.
               </p>
             </div>
           </div>
@@ -68,7 +71,7 @@ export const LoopDetectorModal = ({
             </div>
           </div>
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-            <div className="text-[10px] text-slate-400">Redundant Ring Normal</div>
+            <div className="text-[10px] text-slate-400">Redundant / L3 Ring Aman</div>
             <div className="text-lg font-bold font-mono text-cyan-300">{redundantRingCount}</div>
           </div>
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
@@ -92,29 +95,44 @@ export const LoopDetectorModal = ({
                 {stormSuspects.map((s) => (
                   <div
                     key={s.id}
-                    className="p-3 rounded-xl bg-rose-950/30 border border-rose-500/40 flex items-center justify-between gap-3 flex-wrap"
+                    className="p-3 rounded-xl bg-rose-950/30 border border-rose-500/40 space-y-2"
                   >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="font-bold text-white flex items-center gap-2">
-                        <span>{s.devName}</span>
-                        <span className="font-mono text-amber-300 text-[11px]">{s.portName}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-500/50 text-rose-300 font-mono text-[10px]">
-                          {s.utilPct}%
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-bold text-white flex items-center gap-2 flex-wrap">
+                          <span>{s.devName}</span>
+                          <span className="font-mono text-amber-300 text-[11px]">{s.portName}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-500/50 text-rose-300 font-mono text-[10px]">
+                            {s.utilPct}%
+                          </span>
+                          {s.confidence && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[10px]">
+                              Keyakinan: {s.confidence}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-rose-200/90">{s.reason}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onFocusDevice?.(s.node);
+                          onClose();
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 border border-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                      >
+                        <Crosshair size={12} />
+                        <span>Fokus Perangkat</span>
+                      </button>
+                    </div>
+                    {s.suggestedMitigation && (
+                      <div className="p-2 rounded-lg bg-slate-950/80 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-1.5">
+                        <Wrench size={12} className="text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Mitigasi:</strong> {s.suggestedMitigation}
                         </span>
                       </div>
-                      <p className="text-[11px] text-rose-200/90">{s.reason}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onFocusDevice?.(s.node);
-                        onClose();
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 border border-slate-700 text-[11px] font-semibold flex items-center gap-1"
-                    >
-                      <Crosshair size={12} />
-                      <span>Fokus Perangkat</span>
-                    </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -147,7 +165,7 @@ export const LoopDetectorModal = ({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2 flex-wrap">
-                        <div className="space-y-1 min-w-0">
+                        <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 ${
@@ -157,8 +175,27 @@ export const LoopDetectorModal = ({
                               }`}
                             >
                               {isSuspect ? <AlertTriangle size={10} /> : <CheckCircle2 size={10} />}
-                              {isSuspect ? 'POTENSI LOOP L2' : 'REDUNDANT RING'}
+                              {isSuspect
+                                ? 'POTENSI LOOP L2'
+                                : ring.isWhitelisted
+                                ? 'RING AMAN (WHITELIST)'
+                                : ring.isRoutedBoundary
+                                ? 'ROUTED L3 RING'
+                                : 'REDUNDANT RING'}
                             </span>
+                            {ring.confidence && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  ring.confidence === 'Tinggi'
+                                    ? 'bg-rose-950/80 text-rose-300 border-rose-500/50'
+                                    : ring.confidence === 'Sedang'
+                                    ? 'bg-amber-950/80 text-amber-300 border-amber-500/50'
+                                    : 'bg-slate-900 text-slate-300 border-slate-700'
+                                }`}
+                              >
+                                Keyakinan: {ring.confidence}
+                              </span>
+                            )}
                             <span className="font-mono text-[11px] text-slate-300">
                               Peak {ring.maxUtil.toFixed(1)}%
                             </span>
@@ -175,18 +212,44 @@ export const LoopDetectorModal = ({
                           <div className="text-[11px] text-slate-400">{ring.reason}</div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onHighlightRing?.(ring);
-                            onClose();
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0"
-                        >
-                          <Crosshair size={12} />
-                          <span>Sorot di Peta</span>
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onToggleSafeRing && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleSafeRing(ring.id)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition ${
+                                ring.isWhitelisted
+                                  ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300 hover:bg-slate-800'
+                                  : 'bg-slate-800 hover:bg-emerald-950/60 text-slate-300 hover:text-emerald-300 border-slate-700'
+                              }`}
+                              title={ring.isWhitelisted ? 'Lepas status aman' : 'Tandai ring ini aman (OSPF/RSTP/LACP)'}
+                            >
+                              <ShieldCheck size={12} />
+                              <span>{ring.isWhitelisted ? 'Lepas Aman' : 'Tandai Aman'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onHighlightRing?.(ring);
+                              onClose();
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Crosshair size={12} />
+                            <span>Sorot di Peta</span>
+                          </button>
+                        </div>
                       </div>
+
+                      {ring.suggestedMitigation && (
+                        <div className="p-2 rounded-lg bg-slate-950/80 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-1.5">
+                          <Wrench size={12} className="text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            <strong>Rekomendasi Mitigasi:</strong> {ring.suggestedMitigation}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

@@ -1,7 +1,8 @@
 /**
- * Ring & Suspect Loop Detection Engine
- * Combines graph cycle analysis (L2/L3 rings & parallel links)
- * with live port utilization and error telemetry from LibreNMS.
+ * Ring & Suspect Loop Detection Engine (v2)
+ * - Separates L2 broadcast domain cycles from L3 Routed (/30-/31) rings
+ * - Correlates sudden traffic baseline spikes, port errors, and flapping history
+ * - Supports operator whitelist (safe rings) & generates suggested port mitigation
  */
 
 function getEdgeMaxUtil(edge) {
@@ -18,12 +19,66 @@ function getEdgeErrorRate(edge) {
   return sErr + tErr;
 }
 
+function hasEdgeSuddenSpike(edge) {
+  return Boolean(edge?.data?.sourcePortMetrics?.suddenSpike || edge?.data?.targetPortMetrics?.suddenSpike);
+}
+
+function getEdgeFlapCount(edge) {
+  return Math.max(
+    Number(edge?.data?.sourcePortMetrics?.flapCount || 0),
+    Number(edge?.data?.targetPortMetrics?.flapCount || 0)
+  );
+}
+
+function isEdgeRoutedL3(edge) {
+  return Boolean(edge?.data?.sourcePortMetrics?.isRoutedL3 || edge?.data?.targetPortMetrics?.isRoutedL3);
+}
+
 function isLayer2Device(node) {
   const role = node?.data?.deviceRole || '';
   return role === 'switch' || role === 'olt' || node?.type === 'mediaConverter';
 }
 
-export function detectRingsAndLoops({ nodes = [], edges = [] }) {
+function buildMitigationForEdges(ringEdges, nodeMap) {
+  let best = null;
+  for (const e of ringEdges) {
+    const util = getEdgeMaxUtil(e);
+    const err = getEdgeErrorRate(e);
+    const spike = hasEdgeSuddenSpike(e);
+    const flap = getEdgeFlapCount(e);
+    const score = util + err * 15 + (spike ? 40 : 0) + flap * 10;
+    if (!best || score > best.score) {
+      const srcName = nodeMap.get(e.source)?.data?.sysName || e.source;
+      const srcPort = e.data?.sourceLabel || 'port';
+      const tgtName = nodeMap.get(e.target)?.data?.sysName || e.target;
+      const tgtPort = e.data?.targetLabel || 'port';
+      const baseUtil = e.data?.sourcePortMetrics?.baselineUtilPct ?? e.data?.targetPortMetrics?.baselineUtilPct;
+      best = {
+        score,
+        text: `Cek / isolasi sementara ${srcName}:${srcPort} ↔ ${tgtName}:${tgtPort} (util ${util.toFixed(1)}%${
+          spike && baseUtil != null ? `, spike dari ~${baseUtil}%` : ''
+        }${err > 0 ? `, error ${err.toFixed(1)}/s` : ''}${flap >= 3 ? `, flap ${flap}x` : ''})`,
+      };
+    }
+  }
+  return best?.text || null;
+}
+
+function computeConfidence({ hasSpike, totalErr, totalFlaps, highUtilCount, sharedVlansCount }) {
+  let pts = 0;
+  if (hasSpike) pts += 2;
+  if (totalErr > 0) pts += 2;
+  if (totalFlaps >= 3) pts += 1;
+  if (highUtilCount >= 2) pts += 2;
+  if (sharedVlansCount > 0) pts += 1;
+
+  if (pts >= 4) return 'Tinggi';
+  if (pts >= 2) return 'Sedang';
+  return 'Rendah';
+}
+
+export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }) {
+  const safeSet = new Set(safeRingIds);
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const activeEdges = edges.filter(
     (e) =>
@@ -35,7 +90,7 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
       e.source !== e.target
   );
 
-  // 1. Detect parallel active links between the exact same pair of nodes (potential L2 loop if unaggregated)
+  // 1. Parallel links between the same pair of nodes
   const pairGroups = new Map();
   for (const edge of activeEdges) {
     const key = edge.source < edge.target ? `${edge.source}__${edge.target}` : `${edge.target}__${edge.source}`;
@@ -53,9 +108,17 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
     const nodeB = nodeMap.get(bId);
     if (!nodeA || !nodeB) continue;
 
+    const ringId = `parallel-${pairKey}`;
+    const isWhitelisted = safeSet.has(ringId);
     const l2Involved = isLayer2Device(nodeA) || isLayer2Device(nodeB);
+    const routedL3Count = groupEdges.filter(isEdgeRoutedL3).length;
+    const isRoutedBoundary = routedL3Count >= groupEdges.length;
+
     const maxUtil = Math.max(...groupEdges.map(getEdgeMaxUtil));
     const totalErr = groupEdges.reduce((acc, e) => acc + getEdgeErrorRate(e), 0);
+    const hasSpike = groupEdges.some(hasEdgeSuddenSpike);
+    const totalFlaps = groupEdges.reduce((acc, e) => acc + getEdgeFlapCount(e), 0);
+
     const vlanCounts = new Map();
     for (const e of groupEdges) {
       for (const v of e.data?.vlans || []) {
@@ -66,15 +129,19 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
       .filter(([, c]) => c >= 2)
       .map(([v]) => v);
 
-    const hasStorm = maxUtil >= 75 || totalErr > 0;
-    const isSuspect = hasStorm || (l2Involved && sharedVlans.length > 0);
+    const hasStorm = maxUtil >= 75 || hasSpike || totalErr > 0;
+    const rawSuspect = !isRoutedBoundary && (hasStorm || (l2Involved && sharedVlans.length > 0));
+    const isSuspect = !isWhitelisted && rawSuspect;
 
     const sig = groupEdges.map((e) => e.id).sort().join('|');
     seenSignatures.add(sig);
 
     rings.push({
-      id: `parallel-${pairKey}`,
+      id: ringId,
+      signature: sig,
       type: isSuspect ? 'suspect_loop' : 'redundant_ring',
+      isWhitelisted,
+      isRoutedBoundary,
       nodeIds: [aId, bId],
       edgeIds: groupEdges.map((e) => e.id),
       nodeNames: [
@@ -83,15 +150,29 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
       ],
       sharedVlans,
       maxUtil,
-      reason: hasStorm
-        ? `Jalur ganda aktif dengan beban tinggi (${maxUtil.toFixed(1)}%)${totalErr > 0 ? ' + error port' : ''}`
+      confidence: isSuspect
+        ? computeConfidence({
+            hasSpike,
+            totalErr,
+            totalFlaps,
+            highUtilCount: groupEdges.filter((e) => getEdgeMaxUtil(e) >= 75).length,
+            sharedVlansCount: sharedVlans.length,
+          })
+        : null,
+      suggestedMitigation: isSuspect ? buildMitigationForEdges(groupEdges, nodeMap) : null,
+      reason: isWhitelisted
+        ? 'Ditandai aman oleh operator (LACP / RSTP / OSPF)'
+        : isRoutedBoundary
+        ? `Jalur ganda Routed L3 (/30-/31) — bukan broadcast domain L2`
+        : hasStorm
+        ? `Jalur ganda aktif dengan anomali beban (${maxUtil.toFixed(1)}%)${hasSpike ? ' + spike mendadak' : ''}${totalErr > 0 ? ' + error port' : ''}`
         : sharedVlans.length > 0 && l2Involved
         ? `Jalur ganda L2 membawa VLAN sama (${sharedVlans.slice(0, 4).join(', ')}) — pastikan LACP/RSTP aktif`
         : `${groupEdges.length} link paralel aktif (Redundant / LACP)`,
     });
   }
 
-  // 2. Build adjacency list (one representative edge per pair for clean cycle DFS)
+  // 2. Simple cycle DFS on topology graph
   const adj = new Map();
   for (const [pairKey, groupEdges] of pairGroups.entries()) {
     const [u, v] = pairKey.split('__');
@@ -102,7 +183,6 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
     adj.get(v).push({ neighbor: u, edge: repEdge });
   }
 
-  // Bounded DFS to find simple cycles of length 3..8 (avoids combinatorial explosion on large meshes)
   const MAX_CYCLE_LEN = 8;
   const MAX_RINGS = 25;
   const nodeIds = Array.from(adj.keys()).sort();
@@ -115,17 +195,24 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
       const neighbors = adj.get(curId) || [];
       for (const { neighbor, edge } of neighbors) {
         if (neighbor === startId && pathNodes.length >= 3) {
-          const sig = pathEdges.map((e) => e.id).sort().join('|');
+          const ringEdges = [...pathEdges, edge];
+          const sig = ringEdges.map((e) => e.id).sort().join('|');
           if (!seenSignatures.has(sig)) {
             seenSignatures.add(sig);
-            const ringEdges = [...pathEdges, edge];
+            const ringId = `ring-${sig}`;
+            const isWhitelisted = safeSet.has(ringId);
+
             const ringNodes = pathNodes.map((id) => nodeMap.get(id)).filter(Boolean);
             const l2Count = ringNodes.filter(isLayer2Device).length;
+            const routedEdgesCount = ringEdges.filter(isEdgeRoutedL3).length;
+            const isRoutedBoundary = routedEdgesCount >= Math.ceil(ringEdges.length / 2);
+
             const maxUtil = Math.max(...ringEdges.map(getEdgeMaxUtil));
             const highUtilEdges = ringEdges.filter((e) => getEdgeMaxUtil(e) >= 75).length;
             const totalErr = ringEdges.reduce((acc, e) => acc + getEdgeErrorRate(e), 0);
+            const hasSpike = ringEdges.some(hasEdgeSuddenSpike);
+            const totalFlaps = ringEdges.reduce((acc, e) => acc + getEdgeFlapCount(e), 0);
 
-            // Shared VLANs across all or >=2 edges in the ring
             const vlanEdgeFreq = new Map();
             for (const re of ringEdges) {
               for (const v of new Set(re.data?.vlans || [])) {
@@ -136,19 +223,37 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
               .filter(([, cnt]) => cnt >= ringEdges.length)
               .map(([v]) => v);
 
-            const hasStorm = highUtilEdges >= 2 || (maxUtil >= 80 && totalErr > 0);
-            const isSuspect = hasStorm || (l2Count >= 2 && sharedVlans.length > 0);
+            const hasStorm = highUtilEdges >= 2 || hasSpike || (maxUtil >= 80 && totalErr > 0);
+            const rawSuspect = !isRoutedBoundary && (hasStorm || (l2Count >= 2 && sharedVlans.length > 0));
+            const isSuspect = !isWhitelisted && rawSuspect;
 
             rings.push({
-              id: `ring-${rings.length + 1}`,
+              id: ringId,
+              signature: sig,
               type: isSuspect ? 'suspect_loop' : 'redundant_ring',
+              isWhitelisted,
+              isRoutedBoundary,
               nodeIds: [...pathNodes],
               edgeIds: ringEdges.map((e) => e.id),
               nodeNames: ringNodes.map((n) => n.data?.sysName || n.data?.label || n.id),
               sharedVlans,
               maxUtil,
-              reason: hasStorm
-                ? `Ring aktif dengan ${highUtilEdges} link beban tinggi (Peak ${maxUtil.toFixed(1)}%) — indikasi potensi loop/storm`
+              confidence: isSuspect
+                ? computeConfidence({
+                    hasSpike,
+                    totalErr,
+                    totalFlaps,
+                    highUtilCount: highUtilEdges,
+                    sharedVlansCount: sharedVlans.length,
+                  })
+                : null,
+              suggestedMitigation: isSuspect ? buildMitigationForEdges(ringEdges, nodeMap) : null,
+              reason: isWhitelisted
+                ? 'Ditandai aman oleh operator (OSPF / RSTP / LACP)'
+                : isRoutedBoundary
+                ? `Ring terisolasi batas Routed L3 (/30-/31) — aman dari L2 broadcast loop`
+                : hasStorm
+                ? `Ring aktif dengan ${highUtilEdges} link beban tinggi (Peak ${maxUtil.toFixed(1)}%)${hasSpike ? ' + spike mendadak' : ''}${totalFlaps >= 3 ? ` + flapping (${totalFlaps}x)` : ''}`
                 : isSuspect
                 ? `Ring melibatkan ${l2Count} perangkat L2 dengan VLAN sama (${sharedVlans.slice(0, 4).join(', ')}) — cek STP/RSTP`
                 : `Topologi Ring ${pathNodes.length} node normal (Redundant Path)`,
@@ -157,7 +262,6 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
           continue;
         }
 
-        // Canonical ordering (neighbor > startId) prevents duplicate cycle traversals
         if (
           neighbor > startId &&
           !pathNodes.includes(neighbor) &&
@@ -176,7 +280,7 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
     }
   }
 
-  // 3. Port-Level Storm Suspects (catches downstream unmanaged switch loops on a single access/distribution port)
+  // 3. Port-Level Storm Suspects (detects downstream unmanaged switch loops)
   const stormSuspects = [];
   for (const node of nodes) {
     if (node.type && node.type !== 'deviceNode') continue;
@@ -191,8 +295,17 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
       const maxBps = Math.max(inBps, outBps);
       const utilPct = (maxBps / p.ifSpeed) * 100;
       const errRate = Number(p.ifInErrors_rate || 0) + Number(p.ifOutErrors_rate || 0);
+      const spike = Boolean(p.suddenSpike);
+      const flap = Number(p.flapCount || 0);
 
-      if (utilPct >= 85 && (errRate > 0 || (inBps / p.ifSpeed >= 0.7 && outBps / p.ifSpeed >= 0.7))) {
+      if ((utilPct >= 85 && (errRate > 0 || spike || flap >= 3 || (inBps / p.ifSpeed >= 0.7 && outBps / p.ifSpeed >= 0.7)))) {
+        const confidence = computeConfidence({
+          hasSpike: spike,
+          totalErr: errRate,
+          totalFlaps: flap,
+          highUtilCount: 1,
+          sharedVlansCount: 0,
+        });
         stormSuspects.push({
           id: `${node.id}-${p.port_id}`,
           node,
@@ -200,9 +313,15 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
           devName,
           portName: p.ifName || p.ifDescr || 'port',
           utilPct: Number(utilPct.toFixed(1)),
+          confidence,
+          suggestedMitigation: `Matikan sementara / cek kabel hilir pada ${devName}:${p.ifName || 'port'} (util ${utilPct.toFixed(1)}%${
+            spike && p.baselineUtilPct != null ? `, spike dari ~${p.baselineUtilPct}%` : ''
+          }${errRate > 0 ? `, error ${errRate.toFixed(1)}/s` : ''})`,
           reason:
             errRate > 0
               ? `Utilisasi ${utilPct.toFixed(1)}% disertai packet error (${errRate.toFixed(1)}/s)`
+              : spike
+              ? `Lonjakan trafik mendadak ke ${utilPct.toFixed(1)}% (baseline ~${p.baselineUtilPct ?? 0}%)`
               : `Lonjakan trafik simetris RX & TX tinggi (${utilPct.toFixed(1)}%) — indikasi broadcast/L2 loop`,
         });
       }
@@ -214,13 +333,16 @@ export function detectRingsAndLoops({ nodes = [], edges = [] }) {
     if (hotPorts.length >= 2 && isLayer2Device(node)) {
       const alreadyListed = stormSuspects.some((s) => s.nodeId === node.id);
       if (!alreadyListed) {
+        const topHot = hotPorts.sort((a, b) => b.utilPct - a.utilPct)[0];
         stormSuspects.push({
           id: `multi-${node.id}`,
           node,
           nodeId: node.id,
           devName,
           portName: hotPorts.map((h) => h.p.ifName).slice(0, 3).join(', '),
-          utilPct: Number(Math.max(...hotPorts.map((h) => h.utilPct)).toFixed(1)),
+          utilPct: Number(topHot.utilPct.toFixed(1)),
+          confidence: 'Sedang',
+          suggestedMitigation: `Periksa patchcord antar port pada ${devName} (terutama ${topHot.p.ifName} ${topHot.utilPct.toFixed(1)}%)`,
           reason: `${hotPorts.length} port L2 bersamaan di atas 85% utilisasi — cek potensi loop antar port`,
         });
       }

@@ -81,6 +81,7 @@ export default function App() {
   const [selectedPop, setSelectedPop] = useState(null);
   const [showLoopModal, setShowLoopModal] = useState(false);
   const [highlightedRing, setHighlightedRing] = useState(null);
+  const [safeRingIds, setSafeRingIds] = usePersistedState('noc_safe_rings', []);
   const [defaultLandingPage, setDefaultLandingPage] = usePersistedState('noc_default_page', 'topology');
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('noc_sidebar_collapsed', false);
   const [activePage, setActivePage] = useState(() =>
@@ -1137,8 +1138,8 @@ export default function App() {
       if (activeLayer === 'physical') return e.data?.isPhysicalLink !== false;
       return true;
     });
-    return detectRingsAndLoops({ nodes: visibleSourceNodes, edges: layerEdges });
-  }, [visibleSourceNodes, edges, visibleNodeIds, activeLayer]);
+    return detectRingsAndLoops({ nodes: visibleSourceNodes, edges: layerEdges, safeRingIds });
+  }, [visibleSourceNodes, edges, visibleNodeIds, activeLayer, safeRingIds]);
 
   // Pass selectedEdge, selectedVlan, port connections, and globalViewMode into nodes
   const displayNodes = useMemo(() => {
@@ -2129,6 +2130,11 @@ export default function App() {
         onFocusDevice={(dev) => {
           setActivePage('topology');
           handleFocusDeviceOnMap(dev);
+        }}
+        onToggleSafeRing={(ringId) => {
+          setSafeRingIds((prev) =>
+            prev.includes(ringId) ? prev.filter((id) => id !== ringId) : [...prev, ringId]
+          );
         }}
       />
 

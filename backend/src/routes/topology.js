@@ -1,5 +1,5 @@
 import express from 'express';
-import { getTopologyData, fetchPortGraphImage } from '../services/librenms.js';
+import { getTopologyData, fetchPortGraphImage, getCachedRoutedPortIds } from '../services/librenms.js';
 import { analyzeDeviceDependencies, evaluateLinkHealth } from '../services/linkHealth.js';
 import { getIncidentSummary } from '../services/incidentLog.js';
 import {
@@ -81,11 +81,20 @@ topologyRouter.get('/', async (req, res) => {
   try {
     const forceRefresh = req.query.refresh === '1';
     const topoId = sanitizeTopoId(req.query.topoId);
-    const [{ devices, edges, cacheMeta }, topoMeta, storage] = await Promise.all([
+    const [{ devices, edges, cacheMeta }, topoMeta, storage, incidentSummary] = await Promise.all([
       getTopologyData({ forceRefresh }),
       getTopologyMeta(topoId),
-      readStorage(topoId)
+      readStorage(topoId),
+      getIncidentSummary().catch(() => null)
     ]);
+
+    const routedPortIds = getCachedRoutedPortIds();
+    const flapByPortId = new Map();
+    const flapByDevId = new Map();
+    for (const f of incidentSummary?.flapping || []) {
+      if (f.kind === 'port') flapByPortId.set(String(f.targetId), f.transitionCount);
+      if (f.devId) flapByDevId.set(f.devId, (flapByDevId.get(f.devId) || 0) + f.transitionCount);
+    }
 
     const availableDevices = devices.map((dev) => {
       const devId = `dev-${dev.device_id}`;
@@ -185,7 +194,12 @@ topologyRouter.get('/', async (req, res) => {
           isMikrotik,
           isOLT,
           isPingProbe,
-          ports: dev.ports || [],
+          flapCount: flapByDevId.get(devId) || 0,
+          ports: (dev.ports || []).map((p) => ({
+            ...p,
+            isRoutedL3: routedPortIds.has(String(p.port_id)),
+            flapCount: flapByPortId.get(String(p.port_id)) || 0
+          })),
           vlans: dev.vlans || [],
           bgpPeers: dev.bgpPeers || [],
           connectedPortIds
