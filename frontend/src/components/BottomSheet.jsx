@@ -16,11 +16,13 @@ import {
   Network
 } from 'lucide-react';
 
-export const BottomSheet = ({ device, onClose, onFocusDevice, edges = [], allDevices = [] }) => {
+export const BottomSheet = ({ device, onClose, onFocusDevice, edges = [], allDevices = [], librenmsUrl = '' }) => {
   const [copied, setCopied] = useState(false);
   const [portFilter, setPortFilter] = useState('all'); // 'all' | 'physical' | 'linked'
 
   if (!device) return null;
+
+  const cleanLibreUrl = (librenmsUrl || '').replace(/\/+$/, '');
 
   const {
     sysName,
@@ -155,15 +157,17 @@ export const BottomSheet = ({ device, onClose, onFocusDevice, edges = [], allDev
             <span>Sorot di Peta</span>
           </button>
 
-          <a
-            href={`https://librenms.fastkho.online/device/device=${device.data.deviceId}/`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex-1 py-1.5 px-3 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-750 font-medium flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <ExternalLink size={14} />
-            <span>Buka LibreNMS</span>
-          </a>
+          {cleanLibreUrl && device.data?.deviceId && (
+            <a
+              href={`${cleanLibreUrl}/device/device=${device.data.deviceId}/`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 py-1.5 px-3 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-750 font-medium flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <ExternalLink size={14} />
+              <span>Buka LibreNMS</span>
+            </a>
+          )}
         </div>
 
         {/* Scrollable Content */}
