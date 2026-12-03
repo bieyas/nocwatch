@@ -3,7 +3,7 @@
  * Classifies network devices and aligns them into balanced enterprise swimlanes
  * with generous breathing room and multi-row sub-grids for high-density networks.
  */
-export function calculateHierarchicalLayout(nodes, edges = [], isCompact = true) {
+export function calculateHierarchicalLayout(nodes, edges = [], isCompact = true, direction = 'vertical') {
   const tier1 = []; // Core / Gateway / Border
   const tier2 = []; // Distribution / Aggregation / Backbone / Branch
   const tier3 = []; // Access / OLT / Edge / Endpoints
@@ -139,6 +139,59 @@ export function calculateHierarchicalLayout(nodes, edges = [], isCompact = true)
 
     return { positioned, nextY: currentY };
   };
+
+  // Horizontal layout function (Left -> Right): wraps items into balanced centered vertical sub-columns
+  const layoutTierHorizontal = (tierNodes, startX) => {
+    if (!tierNodes.length) return { positioned: [], nextX: startX };
+
+    const MAX_ROWS_PER_COL = 5;
+    const SUB_COL_GAP = 140;
+    const TIER_X_GAP = 220;
+    const VERTICAL_GAP = isCompact ? 70 : 100;
+
+    const total = tierNodes.length;
+    const rowsPerCol = Math.min(total, MAX_ROWS_PER_COL);
+    const numCols = Math.ceil(total / rowsPerCol);
+    const positioned = [];
+    let currentX = startX;
+
+    for (let c = 0; c < numCols; c++) {
+      const colStartIndex = c * rowsPerCol;
+      const colNodes = tierNodes.slice(colStartIndex, colStartIndex + rowsPerCol);
+
+      const sizes = colNodes.map(estimateNodeSize);
+      const totalColHeight =
+        sizes.reduce((sum, s) => sum + s.h, 0) + (colNodes.length - 1) * VERTICAL_GAP;
+      const maxColWidth = Math.max(...sizes.map((s) => s.w), 340);
+
+      let cursorY = -(totalColHeight / 2);
+      colNodes.forEach((node, idx) => {
+        positioned.push({
+          ...node,
+          position: {
+            x: Math.round(currentX),
+            y: Math.round(cursorY)
+          }
+        });
+        cursorY += sizes[idx].h + VERTICAL_GAP;
+      });
+
+      currentX += maxColWidth + (c < numCols - 1 ? SUB_COL_GAP : TIER_X_GAP);
+    }
+
+    return { positioned, nextX: currentX };
+  };
+
+  if (direction === 'horizontal') {
+    const t1Res = layoutTierHorizontal(tier1, 80);
+    const t2Res = layoutTierHorizontal(tier2, t1Res.nextX);
+    const t3Res = layoutTierHorizontal(tier3, t2Res.nextX);
+    return [
+      ...t1Res.positioned,
+      ...t2Res.positioned,
+      ...t3Res.positioned
+    ];
+  }
 
   // Position Tier 1 (Core) starting at Y = 80
   const t1Result = layoutTier(tier1, 80);

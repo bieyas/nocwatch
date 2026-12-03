@@ -640,15 +640,29 @@ export const Navbar = ({
 
               <button
                 onClick={() => {
-                  onAutoArrange();
+                  onAutoArrange('vertical');
                   setShowToolsMenu(false);
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-indigo-950/60 text-indigo-300 transition-colors text-left"
               >
                 <Layers size={14} className="text-indigo-400 shrink-0" />
                 <div>
-                  <div className="font-semibold text-white">Auto-Arrange 3-Tier</div>
-                  <div className="text-[10px] text-slate-400">Susun Core → Dist → Access</div>
+                  <div className="font-semibold text-white">Auto-Arrange (Atas → Bawah)</div>
+                  <div className="text-[10px] text-slate-400">Susun vertikal Core → Dist → Access</div>
+                </div>
+              </button>
+
+              <button
+                onClick={() => {
+                  onAutoArrange('horizontal');
+                  setShowToolsMenu(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-cyan-950/60 text-cyan-300 transition-colors text-left"
+              >
+                <ArrowRightLeft size={14} className="text-cyan-400 shrink-0" />
+                <div>
+                  <div className="font-semibold text-white">Auto-Arrange (Melebar Kiri → Kanan)</div>
+                  <div className="text-[10px] text-slate-400">Susun horizontal Core → Dist → Access</div>
                 </div>
               </button>
 

@@ -798,8 +798,9 @@ export default function App() {
   }, [reactFlowInstance]);
 
   // Hierarchical 3-Tier Auto-Arrange (Core -> Distribution -> Access)
-  const handleAutoArrange = useCallback(async () => {
-    const arrangedNodes = calculateHierarchicalLayout(nodes, edges, globalViewMode === 'compact');
+  const handleAutoArrange = useCallback(async (direction = 'vertical') => {
+    const dir = direction === 'horizontal' ? 'horizontal' : 'vertical';
+    const arrangedNodes = calculateHierarchicalLayout(nodes, edges, globalViewMode === 'compact', dir);
     setNodes(arrangedNodes);
 
     // Collect positions and persist immediately
