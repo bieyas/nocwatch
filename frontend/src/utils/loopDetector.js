@@ -39,6 +39,14 @@ function isLayer2Device(node) {
   return role === 'switch' || role === 'olt' || node?.type === 'mediaConverter';
 }
 
+function isPureVlanLldpDuplicate(edge) {
+  if (edge?.data?.isPhysicalLink !== false || edge?.data?.isManual) return false;
+  const src = String(edge?.data?.sourceLabel || '').toLowerCase();
+  const tgt = String(edge?.data?.targetLabel || '').toLowerCase();
+  const isVlanName = (s) => /^vlan[-_\s]?\d+/i.test(s) || /^vlan/i.test(s);
+  return isVlanName(src) || isVlanName(tgt);
+}
+
 function buildMitigationForEdges(ringEdges, nodeMap) {
   let best = null;
   for (const e of ringEdges) {
@@ -101,7 +109,12 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
   const rings = [];
   const seenSignatures = new Set();
 
-  for (const [pairKey, groupEdges] of pairGroups.entries()) {
+  for (const [pairKey, rawGroupEdges] of pairGroups.entries()) {
+    const hasNonVlanEdge = rawGroupEdges.some((e) => !isPureVlanLldpDuplicate(e));
+    const groupEdges = hasNonVlanEdge
+      ? rawGroupEdges.filter((e) => !isPureVlanLldpDuplicate(e) || getEdgeMaxUtil(e) >= 75 || hasEdgeSuddenSpike(e) || getEdgeErrorRate(e) > 0)
+      : rawGroupEdges;
+
     if (groupEdges.length < 2) continue;
     const [aId, bId] = pairKey.split('__');
     const nodeA = nodeMap.get(aId);
