@@ -52,12 +52,12 @@ export const CanvasDock = ({
   };
 
   return (
-    <div className="hidden lg:flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-slate-900/90 border border-slate-700/80 shadow-2xl backdrop-blur-md text-xs select-none">
+    <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl backdrop-blur-md text-xs select-none w-max whitespace-nowrap">
       {/* Group 1: View Controls */}
       <button
         type="button"
         onClick={onToggleViewMode}
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-medium transition-colors ${
+        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 ${
           viewMode === 'detailed'
             ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
             : 'bg-slate-800/80 text-slate-200 border-slate-700/80 hover:bg-slate-700/80'
@@ -102,7 +102,7 @@ export const CanvasDock = ({
       <button
         type="button"
         onClick={onToggleGroupSelect}
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-medium transition-colors ${
+        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-medium transition-colors whitespace-nowrap shrink-0 ${
           groupSelectMode
             ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/70 shadow-sm shadow-cyan-500/20'
             : 'bg-slate-800/80 text-slate-300 border-slate-700/80 hover:bg-slate-700/80'
@@ -118,39 +118,39 @@ export const CanvasDock = ({
       <button
         type="button"
         onClick={onOpenManualLinkModal}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/35 font-medium transition-colors"
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/35 font-medium transition-colors whitespace-nowrap shrink-0"
         title="Buat sambungan kabel manual antar port"
       >
-        <PlusCircle size={13} className="text-blue-400" />
-        <span>+ Link</span>
+        <PlusCircle size={13} className="text-blue-400 shrink-0" />
+        <span>Link</span>
       </button>
 
       <button
         type="button"
         onClick={onAddConverter}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-medium transition-colors"
+        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-medium transition-colors whitespace-nowrap shrink-0"
         title="Tambah Media Converter FO Box ke kanvas"
       >
-        <PlusCircle size={13} className="text-amber-400" />
-        <span>+ Converter</span>
+        <PlusCircle size={13} className="text-amber-400 shrink-0" />
+        <span>Converter</span>
       </button>
 
       {onAddMetroCloud && (
-        <div className="relative" ref={popoverRef}>
+        <div className="relative shrink-0" ref={popoverRef}>
           <button
             type="button"
             onClick={() => setShowMetroPopover(prev => !prev)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 font-medium transition-colors"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 font-medium transition-colors whitespace-nowrap"
             title="Tambah Node Mitra Cloud Metro-E (mis. Bilqis)"
           >
-            <Cloud size={13} className="text-sky-400" />
-            <span>+ Metro-E</span>
+            <Cloud size={13} className="text-sky-400 shrink-0" />
+            <span>Metro-E</span>
           </button>
 
           {showMetroPopover && (
             <form
               onSubmit={handleConfirmMetro}
-              className="absolute right-0 top-full mt-2 w-64 p-3 rounded-xl bg-slate-900 border border-sky-500/50 shadow-2xl z-50 space-y-2 animate-in fade-in zoom-in-95 duration-150"
+              className="absolute right-0 bottom-full mb-2 w-64 p-3 rounded-xl bg-slate-900 border border-sky-500/50 shadow-2xl z-50 space-y-2 animate-in fade-in zoom-in-95 duration-150"
             >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-sky-300 flex items-center gap-1.5">
@@ -196,11 +196,11 @@ export const CanvasDock = ({
         <button
           type="button"
           onClick={onAddInternetCloud}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 font-medium transition-colors"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 font-medium transition-colors whitespace-nowrap shrink-0"
           title="Tambah Node Cloud Internet / Upstream Gateway ke kanvas"
         >
-          <Globe size={13} className="text-emerald-400" />
-          <span>+ Internet</span>
+          <Globe size={13} className="text-emerald-400 shrink-0" />
+          <span>Internet</span>
         </button>
       )}
     </div>
