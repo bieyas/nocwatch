@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Route,
   X,
@@ -7,7 +7,8 @@ import {
   WifiOff,
   RotateCcw,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Table2
 } from 'lucide-react';
 
 export const PacketPathPanel = ({
@@ -17,6 +18,8 @@ export const PacketPathPanel = ({
   onResetCuts,
   onClose
 }) => {
+  const [showTable, setShowTable] = useState(false);
+
   if (!trace) return null;
 
   const {
@@ -65,6 +68,21 @@ export const PacketPathPanel = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {(activeDisplayPath || primaryPath) && (
+            <button
+              type="button"
+              onClick={() => setShowTable((prev) => !prev)}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                showTable
+                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+              }`}
+              title="Tampilkan rincian hop-by-hop dalam bentuk tabel"
+            >
+              <Table2 size={12} />
+              <span>{showTable ? 'Tutup Tabel' : 'Tabel Hop'}</span>
+            </button>
+          )}
           {hasSimulatedCuts && (
             <button
               type="button"
@@ -181,6 +199,59 @@ export const PacketPathPanel = ({
                 </span>
               )}
             </div>
+
+            {showTable && (
+              <div className="mt-2 max-h-44 overflow-y-auto rounded-xl border border-slate-800 bg-slate-900/80">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-slate-950/90 text-slate-400 uppercase text-[9px] tracking-wider sticky top-0">
+                    <tr>
+                      <th className="px-2.5 py-1.5">Hop</th>
+                      <th className="px-2.5 py-1.5">Perangkat</th>
+                      <th className="px-2.5 py-1.5">Role / POP</th>
+                      <th className="px-2.5 py-1.5">Link &amp; Port Masuk</th>
+                      <th className="px-2.5 py-1.5">Media / Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {(activeDisplayPath || primaryPath).hops.map((hop, idx) => {
+                      const nodeName = hop.node?.data?.sysName || hop.node?.data?.label || hop.nodeId;
+                      const role = (hop.node?.data?.deviceRole || hop.node?.type || 'node').toUpperCase();
+                      const pop = hop.node?.data?.popGroup || '';
+                      const edge = hop.edgeFromPrev;
+                      const hs = edge?.data?.healthStatus || 'online';
+                      return (
+                        <tr key={`row-${hop.nodeId}-${idx}`} className="hover:bg-slate-800/40">
+                          <td className="px-2.5 py-1.5 font-mono text-slate-400">#{idx}</td>
+                          <td className="px-2.5 py-1.5 font-semibold text-slate-100">{nodeName}</td>
+                          <td className="px-2.5 py-1.5 text-slate-300">
+                            <span className="font-mono text-[10px]">{role}</span>
+                            {pop ? <span className="ml-1 text-cyan-300">• {pop}</span> : null}
+                          </td>
+                          <td className="px-2.5 py-1.5 font-mono text-cyan-300">
+                            {edge ? `${edge.data?.sourceLabel || 'port'} ↔ ${edge.data?.targetLabel || 'port'}` : 'Origin'}
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            {edge ? (
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                hs === 'offline'
+                                  ? 'bg-rose-950 text-rose-300'
+                                  : hs === 'degraded'
+                                  ? 'bg-amber-950 text-amber-300'
+                                  : 'bg-emerald-950 text-emerald-300'
+                              }`}>
+                                {(edge.data?.mediaType || 'link').toUpperCase()} • {hs}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </>
         )}
       </div>

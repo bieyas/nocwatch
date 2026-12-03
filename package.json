@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "pnpm -r --parallel dev",
+    "start": "node backend/src/server.js",
     "build": "pnpm --filter ./frontend build",
     "lint": "pnpm --filter ./frontend lint"
   }

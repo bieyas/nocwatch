@@ -210,6 +210,28 @@ export const BlastRadiusPanel = ({
       {/* Expandable Details */}
       {expanded && (
         <div className="p-3.5 border-t border-slate-800 bg-slate-950/80 max-h-56 overflow-y-auto space-y-3">
+          {/* Role Breakdown Summary */}
+          {(blackoutNodes.length > 0 || degradedRedundancyNodes.length > 0) && (() => {
+            const roleMap = new Map();
+            for (const n of [...blackoutNodes, ...degradedRedundancyNodes]) {
+              const r = (n.data?.deviceRole || n.type || 'device').toUpperCase();
+              roleMap.set(r, (roleMap.get(r) || 0) + 1);
+            }
+            return (
+              <div className="flex items-center gap-1.5 flex-wrap pb-2 border-b border-slate-800/80">
+                <span className="text-[10px] font-bold uppercase text-slate-400 mr-1">Peran Terdampak:</span>
+                {Array.from(roleMap.entries()).map(([roleName, count]) => (
+                  <span
+                    key={roleName}
+                    className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 font-mono text-[10px]"
+                  >
+                    {roleName}: {count}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
+
           {blackoutNodes.length > 0 && (
             <div>
               <div className="text-[10px] font-bold uppercase text-rose-400 mb-1">

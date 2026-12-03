@@ -48,12 +48,25 @@ import { CommandPalette } from './components/CommandPalette';
 import { IncidentHistoryModal } from './components/IncidentHistoryModal';
 import { IpamModal } from './components/IpamModal';
 import { TopologyManagerModal } from './components/TopologyManagerModal';
+import { KpiSummaryBar } from './components/KpiSummaryBar';
+import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
+import { PopGroupOverlay } from './components/PopGroupOverlay';
+import { LoopDetectorModal } from './components/LoopDetectorModal';
+import { Sidebar } from './components/layout/Sidebar';
+import { WallboardOverlay } from './components/layout/WallboardOverlay';
+import { OverviewPage } from './pages/OverviewPage';
+import { OpticalPage } from './pages/OpticalPage';
+import { CapacityPage } from './pages/CapacityPage';
+import { IpamPage } from './pages/IpamPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { usePersistedState } from './hooks/usePersistedState';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
 import { PacketPathPanel } from './components/PacketPathPanel';
 import { calculateHierarchicalLayout } from './utils/hierarchicalLayout';
 import { analyzeDeviceDependencies, evaluateLinkHealth } from './utils/linkHealth';
 import { computeBlastRadius } from './utils/blastRadius';
 import { tracePacketPath } from './utils/packetTracer';
+import { detectRingsAndLoops } from './utils/loopDetector';
 
 export default function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -63,6 +76,26 @@ export default function App() {
   const [selectedEdgeId, setSelectedEdgeId] = useState(null);
   const [showLinkMatrix, setShowLinkMatrix] = useState(false);
   const [showManualLinkModal, setShowManualLinkModal] = useState(false);
+  const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
+  const [watchlistState, setWatchlistState] = useState({ open: false, tab: 'optical' });
+  const [selectedPop, setSelectedPop] = useState(null);
+  const [showLoopModal, setShowLoopModal] = useState(false);
+  const [highlightedRing, setHighlightedRing] = useState(null);
+  const [safeRingIds, setSafeRingIds] = usePersistedState('noc_safe_rings', []);
+  const [defaultLandingPage, setDefaultLandingPage] = usePersistedState('noc_default_page', 'topology');
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('noc_sidebar_collapsed', false);
+  const [activePage, setActivePage] = useState(() =>
+    defaultLandingPage === 'overview' ? 'overview' : 'topology'
+  );
+  const [wallboardConfig, setWallboardConfig] = usePersistedState('noc_wallboard_config', {
+    enabledCycle: true,
+    intervalSeconds: 30,
+    includeOverview: true,
+    cycleTopologyIds: [],
+  });
+  const [wallboardPaused, setWallboardPaused] = useState(false);
+  const [wallboardSlideIdx, setWallboardSlideIdx] = useState(0);
+  const [wallboardSecondsLeft, setWallboardSecondsLeft] = useState(30);
   const [editingManualEdge, setEditingManualEdge] = useState(null);
   const [globalViewMode, setGlobalViewMode] = useState(() => {
     try {
@@ -702,6 +735,31 @@ export default function App() {
     }
   }, [setNodes, fetchTopology]);
 
+  const handleUpdateNodeOverride = useCallback(async (nodeId, patch) => {
+    setNodes(prev =>
+      prev.map(n => {
+        if (n.id !== nodeId) return n;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            ...patch
+          }
+        };
+      })
+    );
+
+    try {
+      await fetch(`/api/topology/node-overrides/${encodeURIComponent(nodeId)}?topoId=${encodeURIComponent(activeTopologyIdRef.current)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+    } catch (err) {
+      console.error('Failed to save node override:', err);
+    }
+  }, [setNodes]);
+
   // Quick-remove a LibreNMS device from the currently active custom topology
   const handleRemoveDeviceFromTopology = useCallback(async (nodeId, label) => {
     const activeTopo = topologies.find(t => t.id === activeTopologyIdRef.current);
@@ -740,8 +798,9 @@ export default function App() {
   }, [reactFlowInstance]);
 
   // Hierarchical 3-Tier Auto-Arrange (Core -> Distribution -> Access)
-  const handleAutoArrange = useCallback(async () => {
-    const arrangedNodes = calculateHierarchicalLayout(nodes, edges, globalViewMode === 'compact');
+  const handleAutoArrange = useCallback(async (direction = 'vertical') => {
+    const dir = direction === 'horizontal' ? 'horizontal' : 'vertical';
+    const arrangedNodes = calculateHierarchicalLayout(nodes, edges, globalViewMode === 'compact', dir);
     setNodes(arrangedNodes);
 
     // Collect positions and persist immediately
@@ -768,7 +827,71 @@ export default function App() {
         reactFlowInstance.fitView({ padding: 0.25, duration: 800 });
       }
     }, 100);
-  }, [nodes, edges, reactFlowInstance, setNodes]);
+  }, [nodes, edges, globalViewMode, reactFlowInstance, setNodes]);
+
+  const wallboardSlides = useMemo(() => {
+    const selectedIds = wallboardConfig.cycleTopologyIds || [];
+    const targetTopos =
+      selectedIds.length > 0
+        ? topologies.filter((t) => selectedIds.includes(t.id))
+        : topologies;
+    const slides = targetTopos.map((t) => ({
+      type: 'topology',
+      topoId: t.id,
+      label: t.name,
+    }));
+    if (wallboardConfig.includeOverview) {
+      slides.push({ type: 'overview', label: 'Overview NOC' });
+    }
+    return slides;
+  }, [topologies, wallboardConfig.cycleTopologyIds, wallboardConfig.includeOverview]);
+
+  const applyWallboardSlide = useCallback(
+    (idx) => {
+      if (!wallboardSlides.length) return;
+      const safeIdx = ((idx % wallboardSlides.length) + wallboardSlides.length) % wallboardSlides.length;
+      const slide = wallboardSlides[safeIdx];
+      setWallboardSlideIdx(safeIdx);
+      setWallboardSecondsLeft(Number(wallboardConfig.intervalSeconds || 30));
+
+      if (slide.type === 'overview') {
+        setActivePage('overview');
+      } else {
+        setActivePage('topology');
+        if (slide.topoId && slide.topoId !== activeTopologyIdRef.current) {
+          setActiveTopologyId(slide.topoId);
+          try { localStorage.setItem('noc_active_topology', slide.topoId); } catch {}
+          hasInitialFitRef.current = false;
+          fetchTopology(false, slide.topoId);
+        }
+      }
+    },
+    [wallboardSlides, wallboardConfig.intervalSeconds, fetchTopology]
+  );
+
+  useEffect(() => {
+    if (!kioskMode || !wallboardConfig.enabledCycle || wallboardPaused || wallboardSlides.length <= 1) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setWallboardSecondsLeft((prev) => {
+        if (prev <= 1) {
+          applyWallboardSlide(wallboardSlideIdx + 1);
+          return Number(wallboardConfig.intervalSeconds || 30);
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [
+    kioskMode,
+    wallboardConfig.enabledCycle,
+    wallboardConfig.intervalSeconds,
+    wallboardPaused,
+    wallboardSlides.length,
+    wallboardSlideIdx,
+    applyWallboardSlide,
+  ]);
 
   // Handle ESC key to clear link selection
   useEffect(() => {
@@ -1009,6 +1132,16 @@ export default function App() {
 
   const visibleNodeIds = useMemo(() => new Set(visibleSourceNodes.map(n => n.id)), [visibleSourceNodes]);
 
+  const loopAnalysis = useMemo(() => {
+    const layerEdges = edges.filter((e) => {
+      if (e.data?.hidden || !visibleNodeIds.has(e.source) || !visibleNodeIds.has(e.target)) return false;
+      if (activeLayer === 'manual') return e.data?.isManual === true;
+      if (activeLayer === 'physical') return e.data?.isPhysicalLink !== false;
+      return true;
+    });
+    return detectRingsAndLoops({ nodes: visibleSourceNodes, edges: layerEdges, safeRingIds });
+  }, [visibleSourceNodes, edges, visibleNodeIds, activeLayer, safeRingIds]);
+
   // Pass selectedEdge, selectedVlan, port connections, and globalViewMode into nodes
   const displayNodes = useMemo(() => {
     return visibleSourceNodes.map(n => {
@@ -1035,6 +1168,18 @@ export default function App() {
         } else {
           isNodeDimmed = true;
         }
+      } else if (highlightedRing) {
+        if (highlightedRing.nodeIds?.includes(n.id)) {
+          isNodeHighlighted = true;
+        } else {
+          isNodeDimmed = true;
+        }
+      } else if (selectedPop) {
+        if ((n.data?.popGroup || '').trim() === selectedPop) {
+          isNodeHighlighted = true;
+        } else {
+          isNodeDimmed = true;
+        }
       } else if (selectedVlan) {
         const carriesVlan = (n.data?.ports || []).some(p => p.vlanId === selectedVlan);
         if (carriesVlan) {
@@ -1056,9 +1201,11 @@ export default function App() {
           isNodeDimmed,
           isNodeHighlighted,
           globalViewMode,
+          isConnectingOtherNode: Boolean(connectingFromNodeId && connectingFromNodeId !== n.id),
           connectedPortIds: layerConnectedPortIds,
           portConnections: layerPortConns,
           onUpdateNodeRole: handleUpdateNodeRole,
+          onUpdateNodeOverride: handleUpdateNodeOverride,
           onSimulateBlast: handleSimulateBlast,
           onTracePacket: handleTracePacket,
           onRemoveFromTopology:
@@ -1073,7 +1220,7 @@ export default function App() {
         }
       };
     });
-  }, [visibleSourceNodes, selectedVlan, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, handleUpdateNodeRole, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
+  }, [visibleSourceNodes, selectedVlan, selectedPop, highlightedRing, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, connectingFromNodeId, handleUpdateNodeRole, handleUpdateNodeOverride, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
 
   // Style edges dynamically: Layer filter + Parallel offset grouping + Click selection + VLAN tracing
   const displayEdges = useMemo(() => {
@@ -1131,6 +1278,12 @@ export default function App() {
         } else {
           isDimmed = true;
         }
+      } else if (highlightedRing) {
+        if (highlightedRing.edgeIds?.includes(e.id)) {
+          isHighlighted = true;
+        } else {
+          isDimmed = true;
+        }
       } else if (selectedVlan) {
         const carriesVlan = edgeVlans.includes(selectedVlan);
         if (carriesVlan) {
@@ -1160,7 +1313,7 @@ export default function App() {
         }
       };
     });
-  }, [edges, visibleNodeIds, selectedVlan, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
+  }, [edges, visibleNodeIds, selectedVlan, highlightedRing, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
 
   return (
     <div className="w-screen h-screen flex flex-col bg-[#080c14] select-none overflow-hidden">
@@ -1230,7 +1383,176 @@ export default function App() {
         }}
         onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
         onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
+        showCanvasControls={activePage === 'topology'}
       />
+      )}
+
+      {/* Workspace Shell: Left Sidebar + Right Content */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {!kioskMode && (
+          <Sidebar
+            activePage={activePage}
+            onSelectPage={(pageId) => setActivePage(pageId)}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            badges={{
+              downDevices: visibleSourceNodes.filter((n) => (!n.type || n.type === 'deviceNode') && n.data?.status !== 'up').length,
+              opticalAlerts: visibleSourceNodes.reduce(
+                (acc, n) =>
+                  acc +
+                  (n.data?.ports || []).filter((p) => p?.optical?.rxPower != null && p.optical.rxPower !== 0 && p.optical.rxPower < -20).length,
+                0
+              ),
+              suspectLoops: loopAnalysis.suspectLoopCount,
+            }}
+            onOpenIncidentHistory={() => setShowIncidentModal(true)}
+            onOpenLinkMatrix={() => setShowLinkMatrix(true)}
+            onOpenLoopDetector={() => setShowLoopModal(true)}
+          />
+        )}
+
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
+          {kioskMode && (
+            <WallboardOverlay
+              currentLabel={
+                wallboardSlides[wallboardSlideIdx]?.label ||
+                (activePage === 'overview'
+                  ? 'Overview NOC'
+                  : topologies.find((t) => t.id === activeTopologyId)?.name || 'NOC Wall Mode')
+              }
+              nextLabel={
+                wallboardSlides.length > 1
+                  ? wallboardSlides[(wallboardSlideIdx + 1) % wallboardSlides.length]?.label
+                  : null
+              }
+              secondsLeft={wallboardSecondsLeft}
+              isPaused={wallboardPaused}
+              hasCycle={Boolean(wallboardConfig.enabledCycle) && wallboardSlides.length > 1}
+              onTogglePause={() => setWallboardPaused((p) => !p)}
+              onPrev={() => applyWallboardSlide(wallboardSlideIdx - 1)}
+              onNext={() => applyWallboardSlide(wallboardSlideIdx + 1)}
+              onExit={() => {
+                setKioskMode(false);
+                setWallboardPaused(false);
+              }}
+            />
+          )}
+
+          {activePage === 'overview' ? (
+            <OverviewPage
+              nodes={visibleSourceNodes}
+              edges={displayEdges}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onOpenTopology={() => setActivePage('topology')}
+              onFocusDeviceOnTopology={(dev) => {
+                setActivePage('topology');
+                handleFocusDeviceOnMap(dev);
+              }}
+              onSelectEdgeOnTopology={(edge) => {
+                setActivePage('topology');
+                setSelectedEdgeId(edge.id);
+                handleFocusLink(edge);
+              }}
+            />
+          ) : activePage === 'optical' && !kioskMode ? (
+            <OpticalPage
+              nodes={visibleSourceNodes}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onFocusDeviceOnTopology={(dev) => {
+                setActivePage('topology');
+                handleFocusDeviceOnMap(dev);
+              }}
+            />
+          ) : activePage === 'capacity' && !kioskMode ? (
+            <CapacityPage
+              nodes={visibleSourceNodes}
+              edges={displayEdges}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onSelectEdgeOnTopology={(edge) => {
+                setActivePage('topology');
+                setSelectedEdgeId(edge.id);
+                handleFocusLink(edge);
+              }}
+            />
+          ) : activePage === 'ipam' && !kioskMode ? (
+            <IpamPage
+              nodes={visibleSourceNodes}
+              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onFocusDeviceOnTopology={(dev) => {
+                setActivePage('topology');
+                handleFocusDeviceOnMap(dev);
+              }}
+            />
+          ) : activePage === 'settings' && !kioskMode ? (
+            <SettingsPage
+              defaultLandingPage={defaultLandingPage}
+              onChangeDefaultLandingPage={(page) => setDefaultLandingPage(page)}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
+              globalViewMode={globalViewMode}
+              onToggleViewMode={() => setGlobalViewMode((prev) => (prev === 'compact' ? 'detailed' : 'compact'))}
+              topologies={topologies}
+              activeTopologyId={activeTopologyId}
+              onSelectTopology={(nextId) => {
+                setActiveTopologyId(nextId);
+                try { localStorage.setItem('noc_active_topology', nextId); } catch {}
+                hasInitialFitRef.current = false;
+                fetchTopology(false, nextId);
+              }}
+              onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
+              onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
+              onOpenLibreNmsModal={() => setShowSettingsModal(true)}
+              wallboardConfig={wallboardConfig}
+              onChangeWallboardConfig={setWallboardConfig}
+              onEnterWallboard={() => {
+                setWallboardPaused(false);
+                setWallboardSecondsLeft(Number(wallboardConfig.intervalSeconds || 30));
+                setKioskMode(true);
+                setActivePage('topology');
+              }}
+            />
+          ) : (
+            <>
+              {/* Interactive KPI Summary Bar (hidden in Kiosk Mode) */}
+              {!kioskMode && (
+                <KpiSummaryBar
+                  nodes={visibleSourceNodes}
+                  edges={displayEdges}
+                  activeTopo={topologies.find(t => t.id === activeTopologyId) || null}
+                  showTrafficHeatmap={showTrafficHeatmap}
+                  onToggleTrafficHeatmap={() => setShowTrafficHeatmap(prev => !prev)}
+                  onFocusDevice={(dev) => handleFocusDeviceOnMap(dev)}
+                  onSelectEdge={(edge) => {
+                    setSelectedEdgeId(edge.id);
+                    handleFocusLink(edge);
+                  }}
+                  onOpenWatchlist={(tab) => setWatchlistState({ open: true, tab })}
+                  selectedPop={selectedPop}
+                  onSelectPop={(pop) => setSelectedPop(prev => prev === pop ? null : pop)}
+                  loopAnalysis={loopAnalysis}
+                  onOpenLoopDetector={() => setShowLoopModal(true)}
+                />
+              )}
+
+      {/* Inline Ring / Suspect Loop Highlight Bar */}
+      {highlightedRing && (
+        <div className="bg-amber-950/90 border-b border-amber-500/40 text-slate-100 px-4 py-1.5 flex items-center justify-between gap-2 z-20 shrink-0 backdrop-blur shadow-lg">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <span className="font-bold text-amber-300 shrink-0">
+              {highlightedRing.type === 'suspect_loop' ? '⚠️ Menyorot Suspect Loop:' : '🔄 Menyorot Ring:'}
+            </span>
+            <span className="truncate text-slate-200 font-semibold">
+              {highlightedRing.nodeNames?.join(' ↔ ')} ↔ {highlightedRing.nodeNames?.[0]}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHighlightedRing(null)}
+            className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 shrink-0"
+          >
+            Matikan Sorot
+          </button>
+        </div>
       )}
 
       {/* Inline Dedicated Manual Cable Layer Workspace Bar */}
@@ -1316,6 +1638,8 @@ export default function App() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onConnectStart={(_, params) => setConnectingFromNodeId(params?.nodeId || null)}
+            onConnectEnd={() => setConnectingFromNodeId(null)}
             connectionMode={ConnectionMode.Loose}
             connectionLineStyle={{ stroke: '#22d3ee', strokeWidth: 2.5, strokeDasharray: '6 4' }}
             onNodeClick={onNodeClick}
@@ -1353,6 +1677,7 @@ export default function App() {
             }}
           >
             <Background color="#1e293b" gap={24} size={1.5} />
+            <PopGroupOverlay nodes={visibleSourceNodes} selectedPop={selectedPop} />
             
             {/* Desktop Controls */}
             {!kioskMode && (
@@ -1392,9 +1717,9 @@ export default function App() {
             />
           </div>
 
-          {/* Top-Center Floating Canvas Dock (hidden in Kiosk Mode) */}
-          {!kioskMode && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+          {/* Bottom-Center Floating Canvas Dock (hidden in Kiosk Mode or when bottom panels are open) */}
+          {!kioskMode && !packetTrace && !blastSimulation && selectedNodeCount < 2 && (
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
               <CanvasDock
                 viewMode={globalViewMode}
                 onToggleViewMode={() => setGlobalViewMode(prev => prev === 'compact' ? 'detailed' : 'compact')}
@@ -1415,19 +1740,27 @@ export default function App() {
             </div>
           )}
 
-          {/* Top-Right Kiosk Mode Exit Pill */}
-          {kioskMode && (
-            <div className="absolute top-3 right-3 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-cyan-500/50 shadow-2xl backdrop-blur text-xs">
-              <Monitor size={14} className="text-cyan-400" />
-              <span className="font-bold text-cyan-200">NOC Wall Mode</span>
-              <button
-                type="button"
-                onClick={() => setKioskMode(false)}
-                className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px]"
-              >
-                Keluar (Esc)
-              </button>
+          {/* Top-Center Floating Drag-Link Guide */}
+          {connectingFromNodeId && (
+            <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-400/60 text-cyan-200 text-xs font-medium shadow-xl backdrop-blur animate-pulse">
+              🔗 Lepaskan ke titik port perangkat tujuan untuk membuat link manual
             </div>
+          )}
+
+          {/* Right Slide-Over SFP / DOM & Top Traffic Watchlist Drawer */}
+          {!kioskMode && (
+            <OpticalWatchlistDrawer
+              isOpen={watchlistState.open}
+              initialTab={watchlistState.tab}
+              nodes={visibleSourceNodes}
+              edges={displayEdges}
+              onClose={() => setWatchlistState((prev) => ({ ...prev, open: false }))}
+              onFocusDevice={(dev) => handleFocusDeviceOnMap(dev)}
+              onSelectEdge={(edge) => {
+                setSelectedEdgeId(edge.id);
+                handleFocusLink(edge);
+              }}
+            />
           )}
 
           {/* Bottom-Center End-to-End Internet Packet & Failover Tracer */}
@@ -1620,6 +1953,10 @@ export default function App() {
           </div>
         )}
       </main>
+            </>
+          )}
+        </div>
+      </div>
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden h-14 bg-slate-900/95 backdrop-blur border-t border-slate-800 flex items-center justify-around z-30 shrink-0">
@@ -1782,6 +2119,26 @@ export default function App() {
           allDevices={nodes}
         />
       )}
+
+      {/* Ring & Suspect Loop Detector Modal */}
+      <LoopDetectorModal
+        isOpen={showLoopModal}
+        onClose={() => setShowLoopModal(false)}
+        analysis={loopAnalysis}
+        onHighlightRing={(ring) => {
+          setActivePage('topology');
+          setHighlightedRing(ring);
+        }}
+        onFocusDevice={(dev) => {
+          setActivePage('topology');
+          handleFocusDeviceOnMap(dev);
+        }}
+        onToggleSafeRing={(ringId) => {
+          setSafeRingIds((prev) =>
+            prev.includes(ringId) ? prev.filter((id) => id !== ringId) : [...prev, ringId]
+          );
+        }}
+      />
 
       {/* Mobile Legend Modal */}
       {showLegendModal && (
