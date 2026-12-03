@@ -51,6 +51,7 @@ import { TopologyManagerModal } from './components/TopologyManagerModal';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
 import { PopGroupOverlay } from './components/PopGroupOverlay';
+import { LoopDetectorModal } from './components/LoopDetectorModal';
 import { Sidebar } from './components/layout/Sidebar';
 import { WallboardOverlay } from './components/layout/WallboardOverlay';
 import { OverviewPage } from './pages/OverviewPage';
@@ -65,6 +66,7 @@ import { calculateHierarchicalLayout } from './utils/hierarchicalLayout';
 import { analyzeDeviceDependencies, evaluateLinkHealth } from './utils/linkHealth';
 import { computeBlastRadius } from './utils/blastRadius';
 import { tracePacketPath } from './utils/packetTracer';
+import { detectRingsAndLoops } from './utils/loopDetector';
 
 export default function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -77,6 +79,8 @@ export default function App() {
   const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
   const [watchlistState, setWatchlistState] = useState({ open: false, tab: 'optical' });
   const [selectedPop, setSelectedPop] = useState(null);
+  const [showLoopModal, setShowLoopModal] = useState(false);
+  const [highlightedRing, setHighlightedRing] = useState(null);
   const [defaultLandingPage, setDefaultLandingPage] = usePersistedState('noc_default_page', 'topology');
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('noc_sidebar_collapsed', false);
   const [activePage, setActivePage] = useState(() =>
@@ -1126,6 +1130,16 @@ export default function App() {
 
   const visibleNodeIds = useMemo(() => new Set(visibleSourceNodes.map(n => n.id)), [visibleSourceNodes]);
 
+  const loopAnalysis = useMemo(() => {
+    const layerEdges = edges.filter((e) => {
+      if (e.data?.hidden || !visibleNodeIds.has(e.source) || !visibleNodeIds.has(e.target)) return false;
+      if (activeLayer === 'manual') return e.data?.isManual === true;
+      if (activeLayer === 'physical') return e.data?.isPhysicalLink !== false;
+      return true;
+    });
+    return detectRingsAndLoops({ nodes: visibleSourceNodes, edges: layerEdges });
+  }, [visibleSourceNodes, edges, visibleNodeIds, activeLayer]);
+
   // Pass selectedEdge, selectedVlan, port connections, and globalViewMode into nodes
   const displayNodes = useMemo(() => {
     return visibleSourceNodes.map(n => {
@@ -1148,6 +1162,12 @@ export default function App() {
         }
       } else if (selectedEdge) {
         if (n.id === selectedEdge.source || n.id === selectedEdge.target) {
+          isNodeHighlighted = true;
+        } else {
+          isNodeDimmed = true;
+        }
+      } else if (highlightedRing) {
+        if (highlightedRing.nodeIds?.includes(n.id)) {
           isNodeHighlighted = true;
         } else {
           isNodeDimmed = true;
@@ -1198,7 +1218,7 @@ export default function App() {
         }
       };
     });
-  }, [visibleSourceNodes, selectedVlan, selectedPop, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, connectingFromNodeId, handleUpdateNodeRole, handleUpdateNodeOverride, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
+  }, [visibleSourceNodes, selectedVlan, selectedPop, highlightedRing, selectedEdge, blastSimulation, packetTrace, nodePortConnections, edges, handleFocusLink, globalViewMode, activeLayer, connectingFromNodeId, handleUpdateNodeRole, handleUpdateNodeOverride, handleSimulateBlast, handleTracePacket, topologies, activeTopologyId, handleRemoveDeviceFromTopology]);
 
   // Style edges dynamically: Layer filter + Parallel offset grouping + Click selection + VLAN tracing
   const displayEdges = useMemo(() => {
@@ -1256,6 +1276,12 @@ export default function App() {
         } else {
           isDimmed = true;
         }
+      } else if (highlightedRing) {
+        if (highlightedRing.edgeIds?.includes(e.id)) {
+          isHighlighted = true;
+        } else {
+          isDimmed = true;
+        }
       } else if (selectedVlan) {
         const carriesVlan = edgeVlans.includes(selectedVlan);
         if (carriesVlan) {
@@ -1285,7 +1311,7 @@ export default function App() {
         }
       };
     });
-  }, [edges, visibleNodeIds, selectedVlan, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
+  }, [edges, visibleNodeIds, selectedVlan, highlightedRing, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
 
   return (
     <div className="w-screen h-screen flex flex-col bg-[#080c14] select-none overflow-hidden">
@@ -1374,9 +1400,11 @@ export default function App() {
                   (n.data?.ports || []).filter((p) => p?.optical?.rxPower != null && p.optical.rxPower !== 0 && p.optical.rxPower < -20).length,
                 0
               ),
+              suspectLoops: loopAnalysis.suspectLoopCount,
             }}
             onOpenIncidentHistory={() => setShowIncidentModal(true)}
             onOpenLinkMatrix={() => setShowLinkMatrix(true)}
+            onOpenLoopDetector={() => setShowLoopModal(true)}
           />
         )}
 
@@ -1498,8 +1526,31 @@ export default function App() {
                   onOpenWatchlist={(tab) => setWatchlistState({ open: true, tab })}
                   selectedPop={selectedPop}
                   onSelectPop={(pop) => setSelectedPop(prev => prev === pop ? null : pop)}
+                  loopAnalysis={loopAnalysis}
+                  onOpenLoopDetector={() => setShowLoopModal(true)}
                 />
               )}
+
+      {/* Inline Ring / Suspect Loop Highlight Bar */}
+      {highlightedRing && (
+        <div className="bg-amber-950/90 border-b border-amber-500/40 text-slate-100 px-4 py-1.5 flex items-center justify-between gap-2 z-20 shrink-0 backdrop-blur shadow-lg">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <span className="font-bold text-amber-300 shrink-0">
+              {highlightedRing.type === 'suspect_loop' ? '⚠️ Menyorot Suspect Loop:' : '🔄 Menyorot Ring:'}
+            </span>
+            <span className="truncate text-slate-200 font-semibold">
+              {highlightedRing.nodeNames?.join(' ↔ ')} ↔ {highlightedRing.nodeNames?.[0]}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHighlightedRing(null)}
+            className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 shrink-0"
+          >
+            Matikan Sorot
+          </button>
+        </div>
+      )}
 
       {/* Inline Dedicated Manual Cable Layer Workspace Bar */}
       {activeLayer === 'manual' && (
@@ -2065,6 +2116,21 @@ export default function App() {
           allDevices={nodes}
         />
       )}
+
+      {/* Ring & Suspect Loop Detector Modal */}
+      <LoopDetectorModal
+        isOpen={showLoopModal}
+        onClose={() => setShowLoopModal(false)}
+        analysis={loopAnalysis}
+        onHighlightRing={(ring) => {
+          setActivePage('topology');
+          setHighlightedRing(ring);
+        }}
+        onFocusDevice={(dev) => {
+          setActivePage('topology');
+          handleFocusDeviceOnMap(dev);
+        }}
+      />
 
       {/* Mobile Legend Modal */}
       {showLegendModal && (

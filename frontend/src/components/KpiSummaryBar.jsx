@@ -8,6 +8,7 @@ import {
   Gauge,
   Network,
   Radio,
+  Repeat,
   ServerCrash,
   Sparkles,
 } from 'lucide-react';
@@ -30,6 +31,8 @@ export const KpiSummaryBar = ({
   onOpenWatchlist,
   selectedPop = null,
   onSelectPop,
+  loopAnalysis = null,
+  onOpenLoopDetector,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -300,6 +303,32 @@ export const KpiSummaryBar = ({
             </span>
           )}
         </button>
+
+        {/* Ring & Suspect Loop Pill */}
+        {onOpenLoopDetector && loopAnalysis && (
+          <button
+            type="button"
+            onClick={onOpenLoopDetector}
+            title="Klik untuk membuka Detektor Ring Topologi & Suspect Loop"
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition shrink-0 cursor-pointer ${
+              loopAnalysis.suspectLoopCount > 0
+                ? 'bg-rose-950/50 border-rose-500/50 text-rose-200 hover:bg-rose-900/50'
+                : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-cyan-500/40'
+            }`}
+          >
+            <Repeat size={13} className={loopAnalysis.suspectLoopCount > 0 ? 'text-rose-400' : 'text-cyan-400'} />
+            <span className="text-slate-400">Loop:</span>
+            {loopAnalysis.suspectLoopCount > 0 ? (
+              <span className="font-bold font-mono text-rose-300">
+                {loopAnalysis.suspectLoopCount} Suspect
+              </span>
+            ) : (
+              <span className="font-mono text-slate-200">
+                {loopAnalysis.redundantRingCount} Ring
+              </span>
+            )}
+          </button>
+        )}
 
         {/* POP / Area Quick Filter Pills */}
         {stats.popList.length > 0 && onSelectPop && (

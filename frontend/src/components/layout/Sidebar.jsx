@@ -7,6 +7,7 @@ import {
   AlertOctagon,
   Table2,
   Globe2,
+  Repeat,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -20,6 +21,7 @@ export const Sidebar = ({
   badges = {},
   onOpenLinkMatrix,
   onOpenIncidentHistory,
+  onOpenLoopDetector,
 }) => {
   const mainItems = [
     {
@@ -65,6 +67,14 @@ export const Sidebar = ({
       label: 'Link Matrix & VLAN',
       icon: Table2,
       onClick: onOpenLinkMatrix,
+    },
+    {
+      id: 'loop-tool',
+      label: 'Deteksi Ring & Loop',
+      icon: Repeat,
+      badge: badges.suspectLoops > 0 ? badges.suspectLoops : null,
+      badgeColor: 'bg-rose-500 text-white',
+      onClick: onOpenLoopDetector,
     },
   ];
 
