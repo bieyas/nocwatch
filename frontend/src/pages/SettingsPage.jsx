@@ -10,6 +10,7 @@ import {
   Sliders,
   Monitor
 } from 'lucide-react';
+import { SystemUpdateSection } from '../components/SystemUpdateSection';
 
 export const SettingsPage = ({
   defaultLandingPage = 'topology',
@@ -327,6 +328,9 @@ export const SettingsPage = ({
             </div>
           </div>
         </section>
+
+        {/* 6. Update Sistem (Production Self-Update) */}
+        <SystemUpdateSection />
       </div>
     </div>
   );

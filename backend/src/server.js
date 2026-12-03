@@ -9,6 +9,7 @@ import { topologyRouter } from './routes/topology.js';
 import { topologiesRouter } from './routes/topologies.js';
 import { settingsRouter } from './routes/settings.js';
 import { ipamRouter } from './routes/ipam.js';
+import { systemRouter } from './routes/system.js';
 import { startBackgroundPoller } from './services/librenms.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -27,6 +28,7 @@ app.use('/api/topology', topologyRouter);
 app.use('/api/topologies', topologiesRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/ipam', ipamRouter);
+app.use('/api/system', systemRouter);
 
 // Health check
 app.get('/health', (req, res) => {
