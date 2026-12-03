@@ -74,7 +74,8 @@ export const Navbar = ({
   activeTopologyId = 'default',
   onSelectTopology,
   onCreateTopology,
-  onManageTopology
+  onManageTopology,
+  showCanvasControls = true
 }) => {
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showTopoMenu, setShowTopoMenu] = useState(false);
@@ -215,7 +216,8 @@ export const Navbar = ({
         </div>
       </div>
 
-      {/* 2. Center: Data Context (Layer Switcher + VLAN Tracer) */}
+      {/* 2. Center: Data Context (Layer Switcher + VLAN Tracer — only on Topology Map) */}
+      {showCanvasControls ? (
       <div className="flex items-center gap-2 min-w-0 flex-1 justify-center max-w-2xl">
         {/* 3-Layer Cable Switcher */}
         <div
@@ -313,6 +315,9 @@ export const Navbar = ({
           </div>
         </div>
       </div>
+      ) : (
+        <div className="flex-1" />
+      )}
 
       {/* 3. Right: Primary Actions, System Status & Utility Menu */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -332,31 +337,8 @@ export const Navbar = ({
           </button>
         )}
 
-        {/* IPAM Manager */}
-        {onOpenIpam && (
-          <button
-            type="button"
-            onClick={onOpenIpam}
-            className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700/80 text-slate-200 border border-slate-700 text-xs font-medium transition-colors"
-            title="Buka IPAM (Manajemen Alamat IP & Subnet)"
-          >
-            <Network size={13} className="text-emerald-400" />
-            <span>IPAM</span>
-          </button>
-        )}
-
-        {/* Link Matrix (Daftar Kabel) */}
-        <button
-          type="button"
-          onClick={onOpenLinkMatrix}
-          className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700/80 text-slate-200 border border-slate-700 text-xs font-medium transition-colors"
-          title="Buka daftar seluruh sambungan kabel & telemetri"
-        >
-          <ArrowRightLeft size={13} className="text-cyan-400" />
-          <span>Kabel ({edgeCount})</span>
-        </button>
-
-        {/* Save Layout (with inline Saved feedback -> zero layout shift) */}
+        {/* Save Layout (only on Topology Map) */}
+        {showCanvasControls && (
         <button
           type="button"
           onClick={onSavePositions}
@@ -375,6 +357,7 @@ export const Navbar = ({
           )}
           <span>{saving ? 'Menyimpan...' : lastSaved ? 'Tersimpan' : 'Simpan'}</span>
         </button>
+        )}
 
         {/* Live Auto-Polling Status Pill */}
         <button

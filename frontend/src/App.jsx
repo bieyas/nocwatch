@@ -1382,6 +1382,7 @@ export default function App() {
         }}
         onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
         onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
+        showCanvasControls={activePage === 'topology'}
       />
       )}
 
@@ -1715,9 +1716,9 @@ export default function App() {
             />
           </div>
 
-          {/* Top-Center Floating Canvas Dock (hidden in Kiosk Mode) */}
-          {!kioskMode && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
+          {/* Bottom-Center Floating Canvas Dock (hidden in Kiosk Mode or when bottom panels are open) */}
+          {!kioskMode && !packetTrace && !blastSimulation && selectedNodeCount < 2 && (
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
               <CanvasDock
                 viewMode={globalViewMode}
                 onToggleViewMode={() => setGlobalViewMode(prev => prev === 'compact' ? 'detailed' : 'compact')}
