@@ -31,6 +31,13 @@ let transceiverRefreshing = false;
 const portBaselineMap = new Map(); // port_id -> { emaUtilPct, lastUtilPct, suddenSpike }
 const portGraphMetaCache = new Map(); // cleanPortId -> { deviceId, ifName }
 
+// FDB Cache (39k+ rows, cached 90s with single-flight protection)
+const FDB_CACHE_TTL_MS = 90000;
+let cachedFdbEntries = null;
+let fdbCacheTimestamp = 0;
+let fdbLastError = null;
+let inFlightFdbFetch = null;
+
 export function getLibreConfig() {
   const maskedToken = currentToken ? `${currentToken.slice(0, 6)}••••••••${currentToken.slice(-4)}` : '';
   return {
@@ -1092,4 +1099,74 @@ export async function fetchPortGraphImage(portId, range = '24h') {
     contentType,
     buffer: Buffer.from(arrayBuf)
   };
+}
+
+/**
+ * Fetch LibreNMS FDB table (/api/v0/resources/fdb) with 90s in-memory cache & single-flight lock.
+ */
+export async function getFdbResources({ forceRefresh = false } = {}) {
+  const now = Date.now();
+  const ageMs = fdbCacheTimestamp ? now - fdbCacheTimestamp : Infinity;
+
+  if (!forceRefresh && cachedFdbEntries && ageMs < FDB_CACHE_TTL_MS) {
+    return {
+      entries: cachedFdbEntries,
+      cacheMeta: {
+        cached: true,
+        stale: false,
+        updatedAt: fdbCacheTimestamp,
+        ageMs,
+        count: cachedFdbEntries.length,
+        lastError: fdbLastError
+      }
+    };
+  }
+
+  try {
+    if (!inFlightFdbFetch) {
+      inFlightFdbFetch = apiGet('/resources/fdb', 25000)
+        .then((data) => {
+          const rows = Array.isArray(data?.ports_fdb) ? data.ports_fdb : [];
+          cachedFdbEntries = rows;
+          fdbCacheTimestamp = Date.now();
+          fdbLastError = null;
+          return rows;
+        })
+        .catch((err) => {
+          fdbLastError = err.message || 'LibreNMS FDB fetch failed';
+          throw err;
+        })
+        .finally(() => {
+          inFlightFdbFetch = null;
+        });
+    }
+
+    const fresh = await inFlightFdbFetch;
+    return {
+      entries: fresh,
+      cacheMeta: {
+        cached: false,
+        stale: false,
+        updatedAt: fdbCacheTimestamp,
+        ageMs: 0,
+        count: fresh.length,
+        lastError: null
+      }
+    };
+  } catch (err) {
+    if (cachedFdbEntries) {
+      return {
+        entries: cachedFdbEntries,
+        cacheMeta: {
+          cached: true,
+          stale: true,
+          updatedAt: fdbCacheTimestamp,
+          ageMs: Date.now() - fdbCacheTimestamp,
+          count: cachedFdbEntries.length,
+          lastError: fdbLastError
+        }
+      };
+    }
+    throw err;
+  }
 }
