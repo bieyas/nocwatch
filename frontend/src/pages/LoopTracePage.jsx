@@ -127,7 +127,13 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
 
   const handleFocusDevice = (deviceId) => {
     if (!deviceId || !onFocusDeviceOnTopology) return;
-    const found = nodes.find((n) => n.data?.device_id === deviceId || String(n.id) === String(deviceId));
+    const found = nodes.find(
+      (n) =>
+        n.data?.deviceId === deviceId ||
+        n.data?.device_id === deviceId ||
+        String(n.id) === `dev-${deviceId}` ||
+        String(n.id) === String(deviceId)
+    );
     if (found) {
       onFocusDeviceOnTopology(found);
     }
@@ -537,7 +543,7 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
                             {traceResult.summary.likelyOrigin.deviceName} : {traceResult.summary.likelyOrigin.portName}
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            VLAN {traceResult.summary.likelyOrigin.vlanId ?? '-'} •{' '}
+                            VLAN {traceResult.summary.likelyOrigin.vlanId ? traceResult.summary.likelyOrigin.vlanId : 'Default / -'} •{' '}
                             {traceResult.summary.likelyOrigin.isTrunk ? 'Trunk LLDP' : 'Port Akses / Edge'}
                           </div>
                         </div>
@@ -593,7 +599,9 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
                                   </span>
                                 )}
                               </td>
-                              <td className="px-4 py-2.5 font-mono text-slate-300">{m.vlanId ?? '-'}</td>
+                              <td className="px-4 py-2.5 font-mono text-slate-300">
+                                {m.vlanId ? m.vlanId : <span className="text-slate-500">Default / -</span>}
+                              </td>
                               <td className="px-4 py-2.5 font-mono text-slate-200">{m.mac}</td>
                               <td className="px-4 py-2.5 text-slate-400">{formatTime(m.updatedAt)}</td>
                               <td className="px-4 py-2.5 text-right">
