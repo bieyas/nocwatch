@@ -137,12 +137,38 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
   const mikrotikCmd = `/system logging action add name=nocwatch target=remote remote=${serverHostHint} remote-port=${syslogStatus?.port || 5514}\n/system logging add topics=interface,warning action=nocwatch`;
 
   const copyCommand = async () => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(mikrotikCmd);
+      if (window.isSecureContext && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(mikrotikCmd);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = mikrotikCmd;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, mikrotikCmd.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 2000);
-    } catch {
-      // ignore clipboard errors
     }
   };
 

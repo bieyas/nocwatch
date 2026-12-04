@@ -68,6 +68,27 @@ import { computeBlastRadius } from './utils/blastRadius';
 import { tracePacketPath } from './utils/packetTracer';
 import { detectRingsAndLoops } from './utils/loopDetector';
 
+const VALID_PAGES = new Set([
+  'topology',
+  'overview',
+  'optical',
+  'capacity',
+  'ipam',
+  'incidents',
+  'link-matrix',
+  'loop-trace',
+  'settings',
+]);
+
+function readPageFromHash() {
+  try {
+    const raw = (window.location.hash || '').replace(/^#\/?/, '').trim();
+    return VALID_PAGES.has(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
@@ -83,8 +104,8 @@ export default function App() {
   const [safeRingIds, setSafeRingIds] = usePersistedState('noc_safe_rings', []);
   const [defaultLandingPage, setDefaultLandingPage] = usePersistedState('noc_default_page', 'topology');
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('noc_sidebar_collapsed', false);
-  const [activePage, setActivePage] = useState(() =>
-    defaultLandingPage === 'overview' ? 'overview' : 'topology'
+  const [activePage, setActivePage] = useState(
+    () => readPageFromHash() || (defaultLandingPage === 'overview' ? 'overview' : 'topology')
   );
   const [wallboardConfig, setWallboardConfig] = usePersistedState('noc_wallboard_config', {
     enabledCycle: true,
@@ -143,6 +164,7 @@ export default function App() {
   const [reconnecting, setReconnecting] = useState(false);
   const [reactFlowInstance, setReactFlowInstance] = useState(null);
   const reactFlowInstanceRef = useRef(null);
+  const pendingFocusRef = useRef(null);
   const hasInitialFitRef = useRef(false);
   const nodesRef = useRef([]);
   const baselineSpeedsRef = useRef(new Map());
@@ -182,6 +204,25 @@ export default function App() {
   const [packetTraceTargetId, setPacketTraceTargetId] = useState(null);
   const [packetTraceCuts, setPacketTraceCuts] = useState(() => new Set());
   const [kioskMode, setKioskMode] = useState(false);
+
+  // Sync activePage with URL hash so browser refresh & Back/Forward preserve the opened page
+  useEffect(() => {
+    if (kioskMode) return;
+    if (readPageFromHash() !== activePage) {
+      window.location.hash = `#/${activePage}`;
+    }
+  }, [activePage, kioskMode]);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const next = readPageFromHash();
+      if (next) {
+        setActivePage((prev) => (prev === next ? prev : next));
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
 
   // Global Ctrl+K / Cmd+K shortcut for Command Palette + Esc to exit Kiosk
   useEffect(() => {
@@ -800,19 +841,26 @@ export default function App() {
     }
   }, [topologies, fetchTopology]);
 
-  // Focus a specific device on map
+  // Focus & highlight a specific device on map (works both inline and across page switches)
   const handleFocusDeviceOnMap = useCallback((device) => {
+    if (!device) return;
     setMobileTab('map');
-    if (reactFlowInstance && device) {
+    setSelectedEdgeId(null);
+    setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === device.id })));
+
+    if (activePage === 'topology' && reactFlowInstanceRef.current) {
       setTimeout(() => {
-        reactFlowInstance.setCenter(
-          device.position.x + 160, 
-          device.position.y + 120, 
-          { zoom: 1.1, duration: 800 }
+        reactFlowInstanceRef.current?.setCenter(
+          device.position.x + 160,
+          device.position.y + 120,
+          { zoom: 1.1, duration: 750 }
         );
-      }, 50);
+      }, 60);
+    } else {
+      pendingFocusRef.current = { type: 'node', target: device };
+      setActivePage('topology');
     }
-  }, [reactFlowInstance]);
+  }, [activePage, setNodes]);
 
   // Hierarchical 3-Tier Auto-Arrange (Core -> Distribution -> Access)
   const handleAutoArrange = useCallback(async (direction = 'vertical') => {
@@ -1048,19 +1096,58 @@ export default function App() {
   // Active selected edge object
   const selectedEdge = useMemo(() => edges.find(e => e.id === selectedEdgeId), [edges, selectedEdgeId]);
 
-  // Focus and zoom in on a specific link (both connected nodes)
+  // Focus, highlight, and zoom in on a specific link (works across page switches too)
   const handleFocusLink = useCallback((edge) => {
-    if (!edge || !reactFlowInstance) return;
-    const srcNode = nodes.find(n => n.id === edge.source);
-    const tgtNode = nodes.find(n => n.id === edge.target);
-    if (srcNode && tgtNode) {
-      reactFlowInstance.fitView({
-        nodes: [srcNode, tgtNode],
-        padding: 0.35,
-        duration: 800
-      });
+    if (!edge) return;
+    setMobileTab('map');
+    setSelectedEdgeId(edge.id);
+    setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === edge.source || n.id === edge.target })));
+
+    if (activePage === 'topology' && reactFlowInstanceRef.current) {
+      const srcNode = nodes.find((n) => n.id === edge.source);
+      const tgtNode = nodes.find((n) => n.id === edge.target);
+      if (srcNode && tgtNode) {
+        setTimeout(() => {
+          reactFlowInstanceRef.current?.fitView({
+            nodes: [srcNode, tgtNode],
+            padding: 0.35,
+            duration: 750,
+          });
+        }, 60);
+      }
+    } else {
+      pendingFocusRef.current = { type: 'edge', target: edge };
+      setActivePage('topology');
     }
-  }, [nodes, reactFlowInstance]);
+  }, [activePage, nodes, setNodes]);
+
+  // Execute deferred focus/highlight once ReactFlow mounts after switching to Topology Map
+  useEffect(() => {
+    if (activePage !== 'topology' || !reactFlowInstance || !pendingFocusRef.current) return;
+    const pending = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    const timer = setTimeout(() => {
+      if (pending.type === 'node' && pending.target) {
+        const liveNode = nodesRef.current.find((n) => n.id === pending.target.id) || pending.target;
+        reactFlowInstance.setCenter(
+          liveNode.position.x + 160,
+          liveNode.position.y + 120,
+          { zoom: 1.1, duration: 750 }
+        );
+      } else if (pending.type === 'edge' && pending.target) {
+        const srcNode = nodesRef.current.find((n) => n.id === pending.target.source);
+        const tgtNode = nodesRef.current.find((n) => n.id === pending.target.target);
+        if (srcNode && tgtNode) {
+          reactFlowInstance.fitView({
+            nodes: [srcNode, tgtNode],
+            padding: 0.35,
+            duration: 750,
+          });
+        }
+      }
+    }, 140);
+    return () => clearTimeout(timer);
+  }, [activePage, reactFlowInstance]);
 
   // Delete manual edge
   const handleDeleteManualEdge = useCallback(async (edgeId) => {
