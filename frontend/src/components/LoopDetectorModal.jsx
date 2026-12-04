@@ -155,12 +155,15 @@ export const LoopDetectorModal = ({
               <div className="space-y-2">
                 {rings.map((ring) => {
                   const isSuspect = ring.type === 'suspect_loop';
+                  const isAudit = ring.type === 'audit_l2';
                   return (
                     <div
                       key={ring.id}
                       className={`p-3 rounded-xl border space-y-2 ${
                         isSuspect
                           ? 'bg-amber-950/25 border-amber-500/50'
+                          : isAudit
+                          ? 'bg-indigo-950/20 border-indigo-500/35'
                           : 'bg-slate-950/80 border-slate-800'
                       }`}
                     >
@@ -171,12 +174,16 @@ export const LoopDetectorModal = ({
                               className={`px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 ${
                                 isSuspect
                                   ? 'bg-amber-950/80 text-amber-300 border-amber-500/60'
+                                  : isAudit
+                                  ? 'bg-indigo-950/70 text-indigo-300 border-indigo-500/50'
                                   : 'bg-cyan-950/70 text-cyan-300 border-cyan-500/40'
                               }`}
                             >
-                              {isSuspect ? <AlertTriangle size={10} /> : <CheckCircle2 size={10} />}
+                              {isSuspect || isAudit ? <AlertTriangle size={10} /> : <CheckCircle2 size={10} />}
                               {isSuspect
-                                ? 'POTENSI LOOP L2'
+                                ? 'SUSPECT LOOP L2'
+                                : isAudit
+                                ? 'AUDIT RSTP / L2'
                                 : ring.isWhitelisted
                                 ? 'RING AMAN (WHITELIST)'
                                 : ring.isRoutedBoundary
