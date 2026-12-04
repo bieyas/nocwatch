@@ -29,6 +29,7 @@ const transceiverCache = new Map(); // port_id -> { vendor, model, serial, wavel
 let transceiverLastFetched = 0;
 let transceiverRefreshing = false;
 const portBaselineMap = new Map(); // port_id -> { emaUtilPct, lastUtilPct, suddenSpike }
+const portGraphMetaCache = new Map(); // cleanPortId -> { deviceId, ifName }
 
 export function getLibreConfig() {
   const maskedToken = currentToken ? `${currentToken.slice(0, 6)}••••••••${currentToken.slice(-4)}` : '';
@@ -1052,7 +1053,28 @@ export async function fetchPortGraphImage(portId, range = '24h') {
     legend: 'yes'
   });
 
-  const url = `${currentUrl}/api/v0/ports/${cleanPortId}/port_bits?${params.toString()}`;
+  // Resolve device_id + ifName (LibreNMS v0 port_bits route is /devices/:id/ports/:ifName/port_bits)
+  let meta = portGraphMetaCache.get(cleanPortId);
+  if (!meta) {
+    const portRes = await fetch(`${currentUrl}/api/v0/ports/${cleanPortId}`, {
+      headers: { 'X-Auth-Token': currentToken },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!portRes.ok) {
+      throw new Error(`LibreNMS port lookup error ${portRes.status}: ${portRes.statusText}`);
+    }
+    const portJson = await portRes.json();
+    const portObj = Array.isArray(portJson?.port) ? portJson.port[0] : portJson?.port;
+    const deviceId = portObj?.device_id;
+    const ifName = portObj?.ifName || portObj?.ifDescr;
+    if (!deviceId || !ifName) {
+      throw new Error(`Port ${cleanPortId} tidak memiliki device_id atau ifName di LibreNMS`);
+    }
+    meta = { deviceId, ifName };
+    portGraphMetaCache.set(cleanPortId, meta);
+  }
+
+  const url = `${currentUrl}/api/v0/devices/${meta.deviceId}/ports/${encodeURIComponent(meta.ifName)}/port_bits?${params.toString()}`;
   const res = await fetch(url, {
     headers: {
       'X-Auth-Token': currentToken

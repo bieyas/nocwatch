@@ -793,6 +793,7 @@ export const LinkInspectorHUD = ({
                     src={`/api/topology/ports/${encodeURIComponent(activeGraphPortId)}/graph?range=${graphRange}&t=${graphTick}`}
                     alt={`Grafik Trafik Port ${activeGraphPortId}`}
                     className="w-full h-auto rounded-lg"
+                    style={{ filter: 'invert(0.92) hue-rotate(180deg) contrast(1.08)' }}
                     onError={() => setGraphError(true)}
                   />
                 )}
