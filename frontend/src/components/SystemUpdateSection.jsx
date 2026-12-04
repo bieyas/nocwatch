@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   DownloadCloud,
   GitBranch,
   RefreshCw,
   Terminal,
+  X,
 } from 'lucide-react';
 
 export const SystemUpdateSection = () => {
   const [info, setInfo] = useState(null);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [error, setError] = useState('');
   const [restartedReady, setRestartedReady] = useState(false);
@@ -65,14 +68,8 @@ export const SystemUpdateSection = () => {
     return () => clearInterval(timer);
   }, [updating, preUpdateCommit]);
 
-  const handleStartUpdate = async () => {
-    if (
-      !window.confirm(
-        'Jalankan ./deploy.sh sekarang? Server akan pull dari GitHub (main), build ulang frontend, dan restart PM2.'
-      )
-    ) {
-      return;
-    }
+  const executeUpdate = async () => {
+    setConfirmOpen(false);
     setError('');
     setRestartedReady(false);
     setPreUpdateCommit(info?.localCommit || null);
@@ -113,7 +110,7 @@ export const SystemUpdateSection = () => {
           {info?.supportsSelfUpdate && (
             <button
               type="button"
-              onClick={handleStartUpdate}
+              onClick={() => setConfirmOpen(true)}
               disabled={updating}
               className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
             >
@@ -191,6 +188,87 @@ export const SystemUpdateSection = () => {
               {info?.logTail || 'Menunggu output ./deploy.sh...'}
             </pre>
           )}
+        </div>
+      )}
+
+      {/* Custom Update Confirmation Modal */}
+      {confirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          onClick={() => setConfirmOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300">
+                  <AlertTriangle size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Konfirmasi Update Aplikasi</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Menjalankan <code className="text-cyan-300">./deploy.sh</code> di server production
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Branch aktif</span>
+                <span className="font-mono font-semibold text-white">{info?.branch || 'main'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Commit saat ini</span>
+                <span className="font-mono text-cyan-300">{info?.localCommit || '-'}</span>
+              </div>
+              {info?.remoteCommit && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Target GitHub</span>
+                  <span className="font-mono text-amber-300">
+                    {info.remoteCommit}
+                    {info.behindCount > 0 ? ` (+${info.behindCount} commit)` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="text-[11px] text-slate-300 space-y-1 leading-relaxed">
+              <p>Proses update akan melakukan:</p>
+              <ul className="list-disc pl-4 text-slate-400 space-y-0.5">
+                <li>Pull kode terbaru dari GitHub (<code className="text-slate-200">main</code>)</li>
+                <li>Install dependensi &amp; build ulang frontend produksi</li>
+                <li>Restart proses PM2 (dashboard akan terputus beberapa detik)</li>
+              </ul>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={executeUpdate}
+                className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold flex items-center gap-1.5"
+              >
+                <DownloadCloud size={14} />
+                <span>Ya, Update Sekarang</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

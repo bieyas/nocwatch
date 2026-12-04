@@ -30,7 +30,6 @@ export const NetworkEdge = memo(({
     sourceLabel = 'port',
     targetLabel = 'port',
     isManual = false,
-    vlans = [],
     isOptical = false,
     opticalData = null,
     mediaType = 'copper',

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ReactFlow,
   Background,
@@ -25,9 +25,7 @@ import {
   Settings,
   Pencil,
   BoxSelect,
-  Save,
-  ShieldAlert,
-  Monitor
+  Save
 } from 'lucide-react';
 
 import { DeviceNode } from './components/DeviceNode';
@@ -55,12 +53,12 @@ import { PopGroupOverlay } from './components/PopGroupOverlay';
 import { LoopDetectorModal } from './components/LoopDetectorModal';
 import { Sidebar } from './components/layout/Sidebar';
 import { WallboardOverlay } from './components/layout/WallboardOverlay';
-import { OverviewPage } from './pages/OverviewPage';
-import { OpticalPage } from './pages/OpticalPage';
-import { CapacityPage } from './pages/CapacityPage';
-import { IpamPage } from './pages/IpamPage';
-import { LoopTracePage } from './pages/LoopTracePage';
-import { SettingsPage } from './pages/SettingsPage';
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const OpticalPage = lazy(() => import('./pages/OpticalPage').then((m) => ({ default: m.OpticalPage })));
+const CapacityPage = lazy(() => import('./pages/CapacityPage').then((m) => ({ default: m.CapacityPage })));
+const IpamPage = lazy(() => import('./pages/IpamPage').then((m) => ({ default: m.IpamPage })));
+const LoopTracePage = lazy(() => import('./pages/LoopTracePage').then((m) => ({ default: m.LoopTracePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 import { usePersistedState } from './hooks/usePersistedState';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
 import { PacketPathPanel } from './components/PacketPathPanel';
@@ -1464,87 +1462,97 @@ export default function App() {
             />
           )}
 
-          {activePage === 'overview' ? (
-            <OverviewPage
-              nodes={visibleSourceNodes}
-              edges={displayEdges}
-              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
-              onOpenTopology={() => setActivePage('topology')}
-              onFocusDeviceOnTopology={(dev) => {
-                setActivePage('topology');
-                handleFocusDeviceOnMap(dev);
-              }}
-              onSelectEdgeOnTopology={(edge) => {
-                setActivePage('topology');
-                setSelectedEdgeId(edge.id);
-                handleFocusLink(edge);
-              }}
-            />
-          ) : activePage === 'optical' && !kioskMode ? (
-            <OpticalPage
-              nodes={visibleSourceNodes}
-              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
-              onFocusDeviceOnTopology={(dev) => {
-                setActivePage('topology');
-                handleFocusDeviceOnMap(dev);
-              }}
-            />
-          ) : activePage === 'capacity' && !kioskMode ? (
-            <CapacityPage
-              nodes={visibleSourceNodes}
-              edges={displayEdges}
-              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
-              onSelectEdgeOnTopology={(edge) => {
-                setActivePage('topology');
-                setSelectedEdgeId(edge.id);
-                handleFocusLink(edge);
-              }}
-            />
-          ) : activePage === 'ipam' && !kioskMode ? (
-            <IpamPage
-              nodes={visibleSourceNodes}
-              activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
-              onFocusDeviceOnTopology={(dev) => {
-                setActivePage('topology');
-                handleFocusDeviceOnMap(dev);
-              }}
-            />
-          ) : activePage === 'loop-trace' && !kioskMode ? (
-            <LoopTracePage
-              nodes={visibleSourceNodes}
-              onFocusDeviceOnTopology={(dev) => {
-                setActivePage('topology');
-                handleFocusDeviceOnMap(dev);
-              }}
-            />
-          ) : activePage === 'settings' && !kioskMode ? (
-            <SettingsPage
-              defaultLandingPage={defaultLandingPage}
-              onChangeDefaultLandingPage={(page) => setDefaultLandingPage(page)}
-              sidebarCollapsed={sidebarCollapsed}
-              onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
-              globalViewMode={globalViewMode}
-              onToggleViewMode={() => setGlobalViewMode((prev) => (prev === 'compact' ? 'detailed' : 'compact'))}
-              topologies={topologies}
-              activeTopologyId={activeTopologyId}
-              onSelectTopology={(nextId) => {
-                setActiveTopologyId(nextId);
-                try { localStorage.setItem('noc_active_topology', nextId); } catch {}
-                hasInitialFitRef.current = false;
-                fetchTopology(false, nextId);
-              }}
-              onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
-              onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
-              onOpenLibreNmsModal={() => setShowSettingsModal(true)}
-              wallboardConfig={wallboardConfig}
-              onChangeWallboardConfig={setWallboardConfig}
-              onEnterWallboard={() => {
-                setWallboardPaused(false);
-                setWallboardSecondsLeft(Number(wallboardConfig.intervalSeconds || 30));
-                setKioskMode(true);
-                setActivePage('topology');
-              }}
-            />
+          {(activePage === 'overview' || (!kioskMode && ['optical', 'capacity', 'ipam', 'loop-trace', 'settings'].includes(activePage))) ? (
+            <Suspense
+              fallback={
+                <div className="flex-1 h-full flex items-center justify-center bg-slate-950 text-xs text-slate-400">
+                  Memuat halaman...
+                </div>
+              }
+            >
+              {activePage === 'overview' ? (
+                <OverviewPage
+                  nodes={visibleSourceNodes}
+                  edges={displayEdges}
+                  activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+                  onOpenTopology={() => setActivePage('topology')}
+                  onFocusDeviceOnTopology={(dev) => {
+                    setActivePage('topology');
+                    handleFocusDeviceOnMap(dev);
+                  }}
+                  onSelectEdgeOnTopology={(edge) => {
+                    setActivePage('topology');
+                    setSelectedEdgeId(edge.id);
+                    handleFocusLink(edge);
+                  }}
+                />
+              ) : activePage === 'optical' && !kioskMode ? (
+                <OpticalPage
+                  nodes={visibleSourceNodes}
+                  activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+                  onFocusDeviceOnTopology={(dev) => {
+                    setActivePage('topology');
+                    handleFocusDeviceOnMap(dev);
+                  }}
+                />
+              ) : activePage === 'capacity' && !kioskMode ? (
+                <CapacityPage
+                  nodes={visibleSourceNodes}
+                  edges={displayEdges}
+                  activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+                  onSelectEdgeOnTopology={(edge) => {
+                    setActivePage('topology');
+                    setSelectedEdgeId(edge.id);
+                    handleFocusLink(edge);
+                  }}
+                />
+              ) : activePage === 'ipam' && !kioskMode ? (
+                <IpamPage
+                  nodes={visibleSourceNodes}
+                  activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+                  onFocusDeviceOnTopology={(dev) => {
+                    setActivePage('topology');
+                    handleFocusDeviceOnMap(dev);
+                  }}
+                />
+              ) : activePage === 'loop-trace' && !kioskMode ? (
+                <LoopTracePage
+                  nodes={visibleSourceNodes}
+                  onFocusDeviceOnTopology={(dev) => {
+                    setActivePage('topology');
+                    handleFocusDeviceOnMap(dev);
+                  }}
+                />
+              ) : activePage === 'settings' && !kioskMode ? (
+                <SettingsPage
+                  defaultLandingPage={defaultLandingPage}
+                  onChangeDefaultLandingPage={(page) => setDefaultLandingPage(page)}
+                  sidebarCollapsed={sidebarCollapsed}
+                  onToggleSidebarCollapse={() => setSidebarCollapsed((prev) => !prev)}
+                  globalViewMode={globalViewMode}
+                  onToggleViewMode={() => setGlobalViewMode((prev) => (prev === 'compact' ? 'detailed' : 'compact'))}
+                  topologies={topologies}
+                  activeTopologyId={activeTopologyId}
+                  onSelectTopology={(nextId) => {
+                    setActiveTopologyId(nextId);
+                    try { localStorage.setItem('noc_active_topology', nextId); } catch {}
+                    hasInitialFitRef.current = false;
+                    fetchTopology(false, nextId);
+                  }}
+                  onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
+                  onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
+                  onOpenLibreNmsModal={() => setShowSettingsModal(true)}
+                  wallboardConfig={wallboardConfig}
+                  onChangeWallboardConfig={setWallboardConfig}
+                  onEnterWallboard={() => {
+                    setWallboardPaused(false);
+                    setWallboardSecondsLeft(Number(wallboardConfig.intervalSeconds || 30));
+                    setKioskMode(true);
+                    setActivePage('topology');
+                  }}
+                />
+              ) : null}
+            </Suspense>
           ) : (
             <>
               {/* Interactive KPI Summary Bar (hidden in Kiosk Mode) */}
