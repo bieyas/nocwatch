@@ -185,6 +185,7 @@ export function computeObstacleFreePath({
   targetId,
   internalNodes = [],
   offsetDistance = 0,
+  corridorOffsetX = 0,
   routingMode = 'orthogonal'
 }) {
   if (!internalNodes || internalNodes.length <= 2) return null;
@@ -219,7 +220,9 @@ export function computeObstacleFreePath({
     const blocked = allBoxes.some((box) => chordIntersectsBox(startX, adjSy, endX, adjTy, box));
     if (!blocked) return null;
   } else {
-    const midX = (startX + endX) / 2;
+    const minX = Math.min(startX, endX);
+    const maxX = Math.max(startX, endX);
+    const midX = Math.max(minX, Math.min(maxX, (startX + endX) / 2 + corridorOffsetX));
     const segs =
       sPos === tPos
         ? [
