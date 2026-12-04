@@ -22,61 +22,82 @@ export const Sidebar = ({
   badges = {},
   onOpenLoopDetector,
 }) => {
-  const mainItems = [
+  const sections = [
     {
-      id: 'topology',
-      label: 'Topology Map',
-      icon: Network,
-      badge: badges.downDevices > 0 ? badges.downDevices : null,
-      badgeColor: 'bg-rose-500 text-white',
+      title: 'Monitoring Utama',
+      items: [
+        {
+          id: 'topology',
+          label: 'Topology Map',
+          icon: Network,
+          isPage: true,
+          badge: badges.downDevices > 0 ? badges.downDevices : null,
+          badgeColor: 'bg-rose-500 text-white',
+        },
+        {
+          id: 'overview',
+          label: 'Overview NOC',
+          icon: LayoutDashboard,
+          isPage: true,
+        },
+        {
+          id: 'capacity',
+          label: 'Traffic & Capacity',
+          icon: Gauge,
+          isPage: true,
+        },
+        {
+          id: 'optical',
+          label: 'SFP & Optical Audit',
+          icon: Radio,
+          isPage: true,
+          badge: badges.opticalAlerts > 0 ? badges.opticalAlerts : null,
+          badgeColor: 'bg-orange-500 text-slate-950',
+        },
+      ],
     },
     {
-      id: 'overview',
-      label: 'Overview NOC',
-      icon: LayoutDashboard,
+      title: 'Inventaris & Topologi',
+      items: [
+        {
+          id: 'link-matrix',
+          label: 'Link Matrix & VLAN',
+          icon: Table2,
+          isPage: true,
+        },
+        {
+          id: 'ipam',
+          label: 'IPAM Subnet',
+          icon: Globe2,
+          isPage: true,
+        },
+      ],
     },
     {
-      id: 'optical',
-      label: 'SFP & Optical Audit',
-      icon: Radio,
-      badge: badges.opticalAlerts > 0 ? badges.opticalAlerts : null,
-      badgeColor: 'bg-orange-500 text-slate-950',
-    },
-    {
-      id: 'capacity',
-      label: 'Traffic & Capacity',
-      icon: Gauge,
-    },
-    {
-      id: 'ipam',
-      label: 'IPAM Subnet',
-      icon: Globe2,
-    },
-    {
-      id: 'incidents',
-      label: 'Riwayat Insiden',
-      icon: AlertOctagon,
-    },
-    {
-      id: 'link-matrix',
-      label: 'Link Matrix & VLAN',
-      icon: Table2,
-    },
-    {
-      id: 'loop-trace',
-      label: 'Loop & FDB Trace',
-      icon: Radar,
-    },
-  ];
-
-  const toolItems = [
-    {
-      id: 'loop-tool',
-      label: 'Deteksi Ring & Loop',
-      icon: Repeat,
-      badge: badges.suspectLoops > 0 ? badges.suspectLoops : null,
-      badgeColor: 'bg-rose-500 text-white',
-      onClick: onOpenLoopDetector,
+      title: 'Insiden & Diagnostik',
+      items: [
+        {
+          id: 'incidents',
+          label: 'Riwayat Insiden',
+          icon: AlertOctagon,
+          isPage: true,
+        },
+        {
+          id: 'loop-trace',
+          label: 'Loop & FDB Trace',
+          icon: Radar,
+          isPage: true,
+        },
+        {
+          id: 'loop-tool',
+          label: 'Deteksi Ring & Loop',
+          icon: Repeat,
+          isPage: false,
+          badge: badges.suspectLoops > 0 ? badges.suspectLoops : null,
+          badgeColor: 'bg-rose-500 text-white',
+          onClick: onOpenLoopDetector,
+        },
+      ],
     },
   ];
 
@@ -121,26 +142,18 @@ export const Sidebar = ({
         collapsed ? 'w-14' : 'w-52'
       }`}
     >
-      {/* Main Views */}
-      <div className="p-2 space-y-1">
-        {!collapsed && (
-          <div className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            Workspace
+      {/* Grouped Navigation Sections */}
+      <div className="flex-1 overflow-y-auto p-2 space-y-3">
+        {sections.map((section, idx) => (
+          <div key={section.title} className={idx > 0 ? 'pt-2 border-t border-slate-800/80 space-y-1' : 'space-y-1'}>
+            {!collapsed && (
+              <div className="px-2 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                {section.title}
+              </div>
+            )}
+            {section.items.map((item) => renderItem(item, item.isPage))}
           </div>
-        )}
-        {mainItems.map((item) => renderItem(item, true))}
-      </div>
-
-      <div className="mx-2 my-1 border-t border-slate-800/80" />
-
-      {/* Operational Tools */}
-      <div className="p-2 space-y-1 flex-1 overflow-y-auto">
-        {!collapsed && (
-          <div className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            Monitoring &amp; Tools
-          </div>
-        )}
-        {toolItems.map((item) => renderItem(item, false))}
+        ))}
       </div>
 
       {/* Bottom Settings & Collapse */}
