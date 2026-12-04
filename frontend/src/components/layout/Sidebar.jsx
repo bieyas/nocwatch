@@ -20,8 +20,6 @@ export const Sidebar = ({
   collapsed,
   onToggleCollapse,
   badges = {},
-  onOpenLinkMatrix,
-  onOpenIncidentHistory,
   onOpenLoopDetector,
 }) => {
   const mainItems = [
@@ -55,6 +53,16 @@ export const Sidebar = ({
       icon: Globe2,
     },
     {
+      id: 'incidents',
+      label: 'Riwayat Insiden',
+      icon: AlertOctagon,
+    },
+    {
+      id: 'link-matrix',
+      label: 'Link Matrix & VLAN',
+      icon: Table2,
+    },
+    {
       id: 'loop-trace',
       label: 'Loop & FDB Trace',
       icon: Radar,
@@ -62,18 +70,6 @@ export const Sidebar = ({
   ];
 
   const toolItems = [
-    {
-      id: 'incidents-tool',
-      label: 'Riwayat Insiden',
-      icon: AlertOctagon,
-      onClick: onOpenIncidentHistory,
-    },
-    {
-      id: 'matrix-tool',
-      label: 'Link Matrix & VLAN',
-      icon: Table2,
-      onClick: onOpenLinkMatrix,
-    },
     {
       id: 'loop-tool',
       label: 'Deteksi Ring & Loop',
