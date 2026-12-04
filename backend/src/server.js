@@ -10,7 +10,9 @@ import { topologiesRouter } from './routes/topologies.js';
 import { settingsRouter } from './routes/settings.js';
 import { ipamRouter } from './routes/ipam.js';
 import { systemRouter } from './routes/system.js';
+import { syslogRouter } from './routes/syslog.js';
 import { startBackgroundPoller } from './services/librenms.js';
+import { startSyslogReceiver } from './services/syslogReceiver.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,6 +31,7 @@ app.use('/api/topologies', topologiesRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/ipam', ipamRouter);
 app.use('/api/system', systemRouter);
+app.use('/api/syslog', syslogRouter);
 
 // Health check
 app.get('/health', (req, res) => {
@@ -48,4 +51,5 @@ if (fs.existsSync(FRONTEND_DIST)) {
 app.listen(PORT, () => {
   console.log(`Topology Backend running on http://localhost:${PORT}`);
   startBackgroundPoller();
+  startSyslogReceiver();
 });
