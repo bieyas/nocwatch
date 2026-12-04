@@ -28,6 +28,7 @@ export function findNextFreeIp(subnet) {
 export function detectSubnetOverlaps(subnets = []) {
   const ranges = subnets.map((s) => ({
     cidr: s.cidr,
+    prefixLen: s.prefixLen ?? Number(String(s.cidr).split('/')[1] || 32),
     start: ipToInt(s.networkIp),
     end: ipToInt(s.broadcastIp),
   }));
@@ -38,12 +39,65 @@ export function detectSubnetOverlaps(subnets = []) {
       const a = ranges[i];
       const b = ranges[j];
       if (a.start <= b.end && b.start <= a.end) {
-        overlappingCidrs.add(a.cidr);
-        overlappingCidrs.add(b.cidr);
+        const aContainsB = a.prefixLen < b.prefixLen && b.start >= a.start && b.end <= a.end;
+        const bContainsA = b.prefixLen < a.prefixLen && a.start >= b.start && a.end <= b.end;
+        // Parent-child containment is valid hierarchy, not an overlap conflict
+        if (!aContainsB && !bContainsA) {
+          overlappingCidrs.add(a.cidr);
+          overlappingCidrs.add(b.cidr);
+        }
       }
     }
   }
   return overlappingCidrs;
+}
+
+/**
+ * Find free VLSM child prefixes of size `targetPrefixLen` inside `parentSubnet`.
+ */
+export function findAvailableChildPrefixes(parentSubnet, allSubnets = [], targetPrefixLen, maxResults = 12) {
+  if (!parentSubnet) return [];
+  const tPlen = Number(targetPrefixLen);
+  if (Number.isNaN(tPlen) || tPlen <= parentSubnet.prefixLen || tPlen > 31) return [];
+
+  const pStart = ipToInt(parentSubnet.networkIp);
+  const pEnd = ipToInt(parentSubnet.broadcastIp);
+  const blockSize = 2 ** (32 - tPlen);
+
+  const otherRanges = allSubnets
+    .filter((s) => s.cidr !== parentSubnet.cidr && s.prefixLen > parentSubnet.prefixLen)
+    .map((s) => ({
+      start: ipToInt(s.networkIp),
+      end: ipToInt(s.broadcastIp),
+    }));
+
+  const usedIps = (parentSubnet.entries || []).map((e) => e.ipInt ?? ipToInt(e.ip));
+
+  const results = [];
+  for (let cur = pStart; cur + blockSize - 1 <= pEnd; cur += blockSize) {
+    const bStart = cur >>> 0;
+    const bEnd = (cur + blockSize - 1) >>> 0;
+
+    const hitsSubnet = otherRanges.some((r) => r.start <= bEnd && bStart <= r.end);
+    if (hitsSubnet) continue;
+
+    const hitsIp = usedIps.some((ipInt) => ipInt >= bStart && ipInt <= bEnd);
+    if (hitsIp) continue;
+
+    const totalUsable = tPlen === 31 ? 2 : Math.max(1, blockSize - 2);
+    results.push({
+      cidr: `${intToIp(bStart)}/${tPlen}`,
+      networkIp: intToIp(bStart),
+      broadcastIp: intToIp(bEnd),
+      firstUsable: tPlen >= 31 ? intToIp(bStart) : intToIp((bStart + 1) >>> 0),
+      lastUsable: tPlen >= 31 ? intToIp(bEnd) : intToIp((bEnd - 1) >>> 0),
+      totalUsable,
+    });
+
+    if (results.length >= maxResults) break;
+  }
+
+  return results;
 }
 
 export function exportSubnetCsv(subnet) {

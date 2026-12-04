@@ -4,7 +4,7 @@ import { usePersistedState } from '../hooks/usePersistedState';
 import { detectSubnetOverlaps } from '../utils/ipamUtils';
 import { SubnetSidebarList } from '../components/ipam/SubnetSidebarList';
 import { IpamSubnetDetail } from '../components/ipam/IpamSubnetDetail';
-import { ReserveIpModal, SubnetFormModal } from '../components/ipam/IpamFormsModal';
+import { CarvePrefixModal, ReserveIpModal, SubnetFormModal } from '../components/ipam/IpamFormsModal';
 
 export const IpamPage = ({
   nodes = [],
@@ -27,6 +27,7 @@ export const IpamPage = ({
 
   const [subnetModalState, setSubnetModalState] = useState({ open: false, editing: null });
   const [reserveModalState, setReserveModalState] = useState({ open: false, initialIp: '' });
+  const [carveModalState, setCarveModalState] = useState({ open: false, parentSubnet: null });
 
   const fetchIpam = useCallback(async (force = false) => {
     setLoading(true);
@@ -96,7 +97,13 @@ export const IpamPage = ({
       }
 
       if (!q) return true;
-      if (s.cidr.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q)) {
+      if (
+        s.cidr.toLowerCase().includes(q) ||
+        (s.description || '').toLowerCase().includes(q) ||
+        (s.vrf || '').toLowerCase().includes(q) ||
+        (s.site || '').toLowerCase().includes(q) ||
+        (s.vlanId != null && `vlan ${s.vlanId}`.includes(q))
+      ) {
         return true;
       }
       return (s.entries || []).some(
@@ -177,6 +184,11 @@ export const IpamPage = ({
                 • {snapshot.stats.totalConflicts} Konflik IP
               </span>
             )}
+            {(snapshot.stats?.criticalSubnets || 0) > 0 && (
+              <span className="text-amber-300 font-semibold">
+                • {snapshot.stats.criticalSubnets} Blok Kritis (≥80%)
+              </span>
+            )}
           </div>
         </div>
 
@@ -238,11 +250,14 @@ export const IpamPage = ({
 
         <IpamSubnetDetail
           subnet={activeSubnet}
+          searchTerm={searchTerm}
           isFavorite={Boolean(activeSubnet && favoriteCidrs.includes(activeSubnet.cidr))}
           onToggleFavorite={toggleFavorite}
+          onSelectCidr={(cidr) => setSelectedCidr(cidr)}
           onEditSubnet={(sub) => setSubnetModalState({ open: true, editing: sub })}
           onDeleteSubnet={handleDeleteSubnet}
           onOpenReserveIp={(initialIp) => setReserveModalState({ open: true, initialIp })}
+          onOpenCarvePrefix={(sub) => setCarveModalState({ open: true, parentSubnet: sub })}
           onRemoveAllocation={handleRemoveAllocation}
           onFocusDeviceOnTopology={(devNodeId) => {
             const target = nodes.find((n) => n.id === devNodeId);
@@ -269,6 +284,17 @@ export const IpamPage = ({
         cidr={activeSubnet?.cidr || ''}
         onClose={() => setReserveModalState({ open: false, initialIp: '' })}
         onSaved={() => fetchIpam(false)}
+      />
+
+      <CarvePrefixModal
+        isOpen={carveModalState.open}
+        parentSubnet={carveModalState.parentSubnet}
+        allSubnets={snapshot.subnets || []}
+        onClose={() => setCarveModalState({ open: false, parentSubnet: null })}
+        onSaved={async (savedCidr) => {
+          await fetchIpam(false);
+          if (savedCidr) setSelectedCidr(savedCidr);
+        }}
       />
     </div>
   );
