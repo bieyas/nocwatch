@@ -130,7 +130,7 @@ export const LinkInspectorHUD = ({
     ? 'Link Fiber Optic (SFP)'
     : 'Trunk Link Otomatis';
 
-  const handleCopyVendorTicket = () => {
+  const handleCopyVendorTicket = async () => {
     const statusLabel =
       healthStatus === 'offline' ? 'PUTUS / DOWN' : healthStatus === 'degraded' ? 'DEGRADASI' : 'ONLINE';
     const text = [
@@ -145,9 +145,34 @@ export const LinkInspectorHUD = ({
     ]
       .filter(Boolean)
       .join('\n');
-    navigator.clipboard.writeText(text);
-    setCopiedTicket(true);
-    setTimeout(() => setCopiedTicket(false), 2000);
+    let copied = false;
+    try {
+      if (window.isSecureContext && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedTicket(true);
+      setTimeout(() => setCopiedTicket(false), 2000);
+    }
   };
 
   // Compact Minimized Pill Mode
