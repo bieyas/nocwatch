@@ -1,5 +1,10 @@
+import { execFile } from 'child_process';
+import dns from 'dns/promises';
+import { promisify } from 'util';
 import { getIpamResourcesBatch, getTopologyData } from './librenms.js';
 import { readStorage } from './storage.js';
+
+const execFileAsync = promisify(execFile);
 
 export function isValidIpv4(ip) {
   if (!ip || typeof ip !== 'string') return false;
@@ -130,10 +135,21 @@ export async function buildIpamSnapshot({ forceRefresh = false } = {}) {
         category: meta.category || classifySubnetCategory(parsed.cidr),
         source: meta.source || 'auto',
         description: meta.description || '',
+        isContainer: Boolean(meta.isContainer),
+        vrf: meta.vrf || 'global',
+        vlanId: meta.vlanId ?? null,
+        role: meta.role || '',
+        site: meta.site || '',
         entries: []
       });
-    } else if (meta.description && !subnetMap.get(parsed.cidr).description) {
-      subnetMap.get(parsed.cidr).description = meta.description;
+    } else {
+      const existing = subnetMap.get(parsed.cidr);
+      if (meta.description && !existing.description) existing.description = meta.description;
+      if (meta.isContainer) existing.isContainer = true;
+      if (meta.vrf && existing.vrf === 'global') existing.vrf = meta.vrf;
+      if (meta.vlanId != null && existing.vlanId == null) existing.vlanId = meta.vlanId;
+      if (meta.role && !existing.role) existing.role = meta.role;
+      if (meta.site && !existing.site) existing.site = meta.site;
     }
     return subnetMap.get(parsed.cidr);
   };
@@ -144,7 +160,12 @@ export async function buildIpamSnapshot({ forceRefresh = false } = {}) {
     const seeded = ensureSubnet(customSub.cidr, {
       source: 'custom',
       category: customSub.category,
-      description: customSub.description || ''
+      description: customSub.description || '',
+      isContainer: Boolean(customSub.isContainer),
+      vrf: customSub.vrf || 'global',
+      vlanId: customSub.vlanId ?? null,
+      role: customSub.role || '',
+      site: customSub.site || ''
     });
     if (seeded) customSubnets.push(seeded);
   }
@@ -200,12 +221,16 @@ export async function buildIpamSnapshot({ forceRefresh = false } = {}) {
     }
 
     if (!ip.startsWith('127.') && ip !== '0.0.0.0') {
-      if (!ipDeviceMap.has(ip)) ipDeviceMap.set(ip, []);
-      ipDeviceMap.get(ip).push({
+      const targetCidr = matchingCustom[0]?.cidr || cidr;
+      const targetVrf = matchingCustom[0]?.vrf || subnetMap.get(targetCidr)?.vrf || 'global';
+      const conflictKey = `${targetVrf}::${ip}`;
+      if (!ipDeviceMap.has(conflictKey)) ipDeviceMap.set(conflictKey, []);
+      ipDeviceMap.get(conflictKey).push({
         devNodeId: portInfo?.devNodeId || null,
         devName: portInfo?.devName || 'Unknown',
         ifName: portInfo?.ifName || '-',
-        cidr: matchingCustom[0]?.cidr || cidr
+        cidr: targetCidr,
+        vrf: targetVrf
       });
     }
   }
@@ -252,26 +277,62 @@ export async function buildIpamSnapshot({ forceRefresh = false } = {}) {
         ifAlias: alloc.notes || '',
         ifOperStatus: 'up',
         label: alloc.label || '',
-        notes: alloc.notes || ''
+        notes: alloc.notes || '',
+        updatedAt: alloc.updatedAt || null
       });
     }
   }
 
-  // Detect IP conflicts (same IP on >= 2 distinct devices)
+  // Detect VRF-aware IP conflicts (same IP in same VRF on >= 2 distinct devices)
   const conflicts = [];
-  for (const [ip, usages] of ipDeviceMap.entries()) {
+  for (const [conflictKey, usages] of ipDeviceMap.entries()) {
+    const sepIdx = conflictKey.indexOf('::');
+    const vrf = sepIdx >= 0 ? conflictKey.slice(0, sepIdx) : 'global';
+    const ip = sepIdx >= 0 ? conflictKey.slice(sepIdx + 2) : conflictKey;
     const distinctDevices = new Set(usages.map((u) => u.devNodeId || u.devName));
     if (distinctDevices.size >= 2) {
-      conflicts.push({ ip, usages });
+      conflicts.push({ ip, vrf, usages });
+    }
+  }
+
+  // Build Parent-Child hierarchy across all subnets (nearest enclosing prefix)
+  const rawSubnets = Array.from(subnetMap.values());
+  const byCidr = new Map(rawSubnets.map((s) => [s.cidr, s]));
+  for (const s of rawSubnets) {
+    s.parentCidr = null;
+    s.childCidrs = [];
+  }
+  for (const child of rawSubnets) {
+    let bestParent = null;
+    for (const cand of rawSubnets) {
+      if (cand.cidr === child.cidr) continue;
+      if (cand.prefixLen < child.prefixLen && child.netInt >= cand.netInt && child.bcastInt <= cand.bcastInt) {
+        if (!bestParent || cand.prefixLen > bestParent.prefixLen) {
+          bestParent = cand;
+        }
+      }
+    }
+    if (bestParent) {
+      child.parentCidr = bestParent.cidr;
+      bestParent.childCidrs.push(child.cidr);
     }
   }
 
   // Finalize subnet stats & sort
-  const subnets = Array.from(subnetMap.values())
+  const subnets = rawSubnets
     .map((s) => {
       s.entries.sort((a, b) => a.ipInt - b.ipInt);
       const uniqueIps = new Set(s.entries.map((e) => e.ip));
-      const usedCount = uniqueIps.size;
+      const directUsedCount = uniqueIps.size;
+      const childAllocatedIps = s.childCidrs.reduce((acc, cCidr) => {
+        const c = byCidr.get(cCidr);
+        if (!c) return acc;
+        const cAddrs = c.prefixLen === 32 ? 1 : 2 ** (32 - c.prefixLen);
+        return acc + cAddrs;
+      }, 0);
+      const usedCount = s.isContainer || s.childCidrs.length > 0
+        ? Math.min(s.totalUsable, Math.max(directUsedCount, childAllocatedIps))
+        : directUsedCount;
       const utilizationPct = s.totalUsable > 0
         ? Math.min(100, Number(((usedCount / s.totalUsable) * 100).toFixed(1)))
         : 0;
@@ -287,6 +348,14 @@ export async function buildIpamSnapshot({ forceRefresh = false } = {}) {
         category: s.category,
         source: s.source,
         description: s.description,
+        isContainer: Boolean(s.isContainer),
+        vrf: s.vrf || 'global',
+        vlanId: s.vlanId ?? null,
+        role: s.role || '',
+        site: s.site || '',
+        parentCidr: s.parentCidr,
+        childCidrs: s.childCidrs,
+        childAllocatedIps,
         entries: s.entries
       };
     })
@@ -305,8 +374,112 @@ export async function buildIpamSnapshot({ forceRefresh = false } = {}) {
       totalIpsUsed: subnets.reduce((acc, s) => acc + s.usedCount, 0),
       totalConflicts: conflicts.length,
       publicSubnets: subnets.filter((s) => s.category === 'public').length,
-      ptpSubnets: subnets.filter((s) => s.category === 'ptp').length
+      ptpSubnets: subnets.filter((s) => s.category === 'ptp').length,
+      criticalSubnets: subnets.filter((s) => (s.category === 'public' || s.role === 'pool') && s.utilizationPct >= 80).length
     },
     updatedAt: ipamRaw.updatedAt || Date.now()
+  };
+}
+
+async function pingHost(ip) {
+  const args = process.platform === 'win32'
+    ? ['-n', '1', '-w', '600', ip]
+    : ['-c', '1', '-W', '1', ip];
+  try {
+    await execFileAsync('ping', args, { timeout: 1400 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolvePtrSafe(ip) {
+  try {
+    const hosts = await Promise.race([
+      dns.reverse(ip),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('ptr-timeout')), 400))
+    ]);
+    return Array.isArray(hosts) && hosts[0] ? hosts[0] : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * On-demand ICMP ping sweep + PTR lookup + Shadow/Stale IP audit for a subnet (/24 or smaller).
+ */
+export async function auditSubnetLiveness(cidr) {
+  const parsed = parseCidr(cidr);
+  if (!parsed) {
+    throw new Error('Format CIDR tidak valid');
+  }
+  if (parsed.prefixLen < 24) {
+    throw new Error('Audit ping hanya didukung untuk prefix /24 atau lebih kecil (maksimal 254 host)');
+  }
+
+  const start = parsed.prefixLen >= 31 ? parsed.netInt : (parsed.netInt + 1) >>> 0;
+  const end = parsed.prefixLen >= 31 ? parsed.bcastInt : (parsed.bcastInt - 1) >>> 0;
+  const targets = [];
+  for (let cur = start; cur <= end; cur += 1) {
+    targets.push(intToIp(cur >>> 0));
+  }
+
+  const aliveSet = new Set();
+  const ptrMap = {};
+  const CONCURRENCY = 32;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < targets.length) {
+      const idx = cursor++;
+      const ip = targets[idx];
+      const ok = await pingHost(ip);
+      if (ok) {
+        aliveSet.add(ip);
+        const ptr = await resolvePtrSafe(ip);
+        if (ptr) ptrMap[ip] = ptr;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker()));
+
+  const snapshot = await buildIpamSnapshot({ forceRefresh: false });
+  const subnet = snapshot.subnets.find((s) => s.cidr === parsed.cidr);
+  const documentedMap = new Map();
+  for (const e of subnet?.entries || []) {
+    documentedMap.set(e.ip, e);
+  }
+
+  const shadowIps = [];
+  let verifiedCount = 0;
+  const staleIps = [];
+
+  for (const ip of targets) {
+    const isAlive = aliveSet.has(ip);
+    const doc = documentedMap.get(ip);
+    if (isAlive && !doc) {
+      shadowIps.push({ ip, ptr: ptrMap[ip] || '', status: 'shadow' });
+    } else if (isAlive && doc) {
+      verifiedCount += 1;
+    } else if (!isAlive && doc && (doc.ifOperStatus === 'down' || doc.devStatus === 'down')) {
+      staleIps.push(ip);
+    }
+  }
+
+  return {
+    cidr: parsed.cidr,
+    auditedAt: new Date().toISOString(),
+    summary: {
+      scannedCount: targets.length,
+      aliveCount: aliveSet.size,
+      verifiedCount,
+      shadowCount: shadowIps.length,
+      staleCount: staleIps.length
+    },
+    aliveIps: Array.from(aliveSet),
+    shadowIps,
+    staleIps,
+    ptrMap
   };
 }

@@ -111,7 +111,9 @@ export const SubnetSidebarList = ({
                     >
                       <Star size={13} fill={isFav ? 'currentColor' : 'none'} />
                     </button>
-                    <span className="font-mono font-bold text-xs text-white truncate">{s.cidr}</span>
+                    <span className="font-mono font-bold text-xs text-white truncate">
+                      {s.parentCidr ? `↳ ${s.cidr}` : s.cidr}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -121,6 +123,21 @@ export const SubnetSidebarList = ({
                         className="text-rose-400"
                         title={hasConflict ? 'Ada konflik IP' : 'Overlap dengan subnet lain'}
                       />
+                    )}
+                    {(s.isContainer || (s.childCidrs && s.childCidrs.length > 0)) && (
+                      <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-semibold">
+                        Container
+                      </span>
+                    )}
+                    {s.vrf && s.vrf !== 'global' && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 border border-purple-500/40 text-purple-200 font-mono">
+                        {s.vrf}
+                      </span>
+                    )}
+                    {s.vlanId != null && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono">
+                        V{s.vlanId}
+                      </span>
                     )}
                     <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-semibold">
                       {s.category}

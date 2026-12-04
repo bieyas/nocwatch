@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Crosshair,
   Download,
@@ -7,6 +8,7 @@ import {
   List,
   Pencil,
   Plus,
+  Scissors,
   Sparkles,
   Star,
   Trash2,
@@ -16,19 +18,76 @@ import { IpamVisualGrid } from './IpamVisualGrid';
 
 export const IpamSubnetDetail = ({
   subnet,
+  searchTerm = '',
   isFavorite = false,
   onToggleFavorite,
+  onSelectCidr,
   onEditSubnet,
   onDeleteSubnet,
   onOpenReserveIp,
+  onOpenCarvePrefix,
   onRemoveAllocation,
   onFocusDeviceOnTopology,
   conflictIpsSet,
   overlappingCidrsSet,
 }) => {
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'grid'
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'manual' | 'down' | 'conflict'
+  const [auditResult, setAuditResult] = useState(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
+
+  useEffect(() => {
+    setAuditResult(null);
+    setAuditError('');
+  }, [subnet?.cidr]);
+
+  const runLivenessAudit = async () => {
+    if (!subnet?.cidr) return;
+    setAuditLoading(true);
+    setAuditError('');
+    try {
+      const res = await fetch(`/api/ipam/audit?cidr=${encodeURIComponent(subnet.cidr)}`);
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Gagal menjalankan audit ping');
+      setAuditResult(json);
+    } catch (err) {
+      setAuditError(err.message);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const aliveIpSet = useMemo(() => new Set(auditResult?.aliveIps || []), [auditResult]);
 
   const nextFreeIp = useMemo(() => findNextFreeIp(subnet), [subnet]);
+
+  const q = searchTerm.trim().toLowerCase();
+  const filteredEntries = useMemo(() => {
+    const list = subnet?.entries || [];
+    return list.filter((e) => {
+      const isConflict = conflictIpsSet.has(e.ip);
+      if (statusFilter === 'active' && (e.source === 'manual' || e.ifOperStatus === 'down')) return false;
+      if (statusFilter === 'manual' && e.source !== 'manual') return false;
+      if (statusFilter === 'down' && e.ifOperStatus !== 'down' && e.devStatus !== 'down') return false;
+      if (statusFilter === 'conflict' && !isConflict) return false;
+      if (!q) return true;
+      // If query matches the subnet CIDR/description itself, show all entries unless an IP/device query also matches
+      if (
+        subnet.cidr.toLowerCase().includes(q) ||
+        (subnet.description || '').toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return (
+        e.ip.toLowerCase().includes(q) ||
+        (e.devName || '').toLowerCase().includes(q) ||
+        (e.ifName || '').toLowerCase().includes(q) ||
+        (e.label || '').toLowerCase().includes(q) ||
+        (e.notes || '').toLowerCase().includes(q)
+      );
+    });
+  }, [subnet, statusFilter, q, conflictIpsSet]);
 
   if (!subnet) {
     return (
@@ -65,8 +124,28 @@ export const IpamSubnetDetail = ({
                 {subnet.category}
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
-                {subnet.source === 'manual' ? 'Manual' : 'LibreNMS Auto'}
+                {subnet.source === 'manual' || subnet.source === 'custom' ? 'Manual / Custom' : 'LibreNMS Auto'}
               </span>
+              {subnet.vrf && subnet.vrf !== 'global' && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/40 text-purple-200 font-mono">
+                  VRF: {subnet.vrf}
+                </span>
+              )}
+              {subnet.vlanId != null && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 font-mono">
+                  VLAN {subnet.vlanId}
+                </span>
+              )}
+              {subnet.role && (
+                <span className="text-[10px] uppercase px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 font-semibold">
+                  {subnet.role}
+                </span>
+              )}
+              {subnet.site && (
+                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                  📍 {subnet.site}
+                </span>
+              )}
             </div>
             {subnet.description && (
               <p className="text-xs text-slate-300">{subnet.description}</p>
@@ -93,6 +172,29 @@ export const IpamSubnetDetail = ({
               <Plus size={12} />
               <span>Reserve IP</span>
             </button>
+            {subnet.prefixLen < 31 && (
+              <button
+                type="button"
+                onClick={() => onOpenCarvePrefix?.(subnet)}
+                className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-500/40 text-xs font-semibold flex items-center gap-1"
+                title="Pecah blok subnet ini menjadi child prefix (/30, /29, /28, dst)"
+              >
+                <Scissors size={12} />
+                <span>Carve Prefix</span>
+              </button>
+            )}
+            {subnet.prefixLen >= 24 && (
+              <button
+                type="button"
+                onClick={runLivenessAudit}
+                disabled={auditLoading}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/40 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                title="Ping sweep subnet untuk mendeteksi IP aktif & Shadow IP yang belum terdokumentasi"
+              >
+                <Activity size={12} className={auditLoading ? 'animate-pulse' : ''} />
+                <span>{auditLoading ? 'Auditing...' : 'Audit Ping'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => exportSubnetCsv(subnet)}
@@ -110,7 +212,7 @@ export const IpamSubnetDetail = ({
             >
               <Pencil size={13} />
             </button>
-            {subnet.source === 'manual' && (
+            {(subnet.source === 'manual' || subnet.source === 'custom') && (
               <button
                 type="button"
                 onClick={() => onDeleteSubnet?.(subnet.cidr)}
@@ -144,6 +246,39 @@ export const IpamSubnetDetail = ({
             <div className="font-mono font-semibold text-emerald-300">{subnet.freeCount} IP</div>
           </div>
         </div>
+
+        {/* Hierarchy Navigation (Parent / Children) */}
+        {(subnet.parentCidr || (subnet.childCidrs && subnet.childCidrs.length > 0)) && (
+          <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-slate-800/80 text-[11px]">
+            {subnet.parentCidr && (
+              <button
+                type="button"
+                onClick={() => onSelectCidr?.(subnet.parentCidr)}
+                className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 font-mono"
+              >
+                ↑ Parent: <span className="text-cyan-300">{subnet.parentCidr}</span>
+              </button>
+            )}
+            {subnet.childCidrs?.length > 0 && (
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-slate-400">Child Prefixes ({subnet.childCidrs.length}):</span>
+                {subnet.childCidrs.slice(0, 8).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => onSelectCidr?.(c)}
+                    className="px-2 py-0.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-200 font-mono"
+                  >
+                    {c}
+                  </button>
+                ))}
+                {subnet.childCidrs.length > 8 && (
+                  <span className="text-slate-500">+{subnet.childCidrs.length - 8} lainnya</span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Overlap / Conflict Warning */}
@@ -155,16 +290,98 @@ export const IpamSubnetDetail = ({
               <div>Blok subnet <strong>{subnet.cidr}</strong> terdeteksi tumpang tindih (overlap) dengan subnet lain.</div>
             )}
             {subnetConflicts.length > 0 && (
-              <div>Ditemukan <strong>{subnetConflicts.length} entri konflik IP</strong> (IP terpasang di lebih dari 1 perangkat).</div>
+              <div>Ditemukan <strong>{subnetConflicts.length} entri konflik IP</strong> (IP terpasang di lebih dari 1 perangkat dalam VRF yang sama).</div>
             )}
           </div>
         </div>
       )}
 
-      {/* View Mode Switcher */}
-      <div className="flex items-center justify-between">
-        <div className="text-xs font-bold text-slate-300">
-          Daftar Alamat IP ({subnet.entries?.length || 0})
+      {/* Liveness Audit & Shadow IP Result */}
+      {auditError && (
+        <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-xs">
+          {auditError}
+        </div>
+      )}
+
+      {auditResult && (
+        <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-emerald-500/30 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
+              <Activity size={14} />
+              <span>Hasil Audit Liveness ({auditResult.summary.scannedCount} host dipindai)</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                Alive: {auditResult.summary.aliveCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
+                Verified: {auditResult.summary.verifiedCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-semibold">
+                Shadow IP: {auditResult.summary.shadowCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                Stale: {auditResult.summary.staleCount}
+              </span>
+            </div>
+          </div>
+
+          {auditResult.shadowIps?.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-slate-800">
+              <div className="text-[11px] font-semibold text-amber-300">
+                Shadow / Undocumented IP (Merespons Ping tapi belum tercatat di IPAM):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {auditResult.shadowIps.map((sh) => (
+                  <button
+                    key={sh.ip}
+                    type="button"
+                    onClick={() => onOpenReserveIp?.(sh.ip)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-mono text-[11px] flex items-center gap-1.5"
+                    title="Klik untuk langsung Reserve IP ini"
+                  >
+                    <span>{sh.ip}</span>
+                    {sh.ptr && <span className="text-slate-300 font-sans">({sh.ptr})</span>}
+                    <span className="text-cyan-300 font-sans font-semibold">+ Reserve</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* View Mode Switcher & Status Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="text-xs font-bold text-slate-300">
+            Daftar Alamat IP ({filteredEntries.length}
+            {filteredEntries.length !== (subnet.entries?.length || 0) ? ` / ${subnet.entries?.length || 0}` : ''})
+          </div>
+          {viewMode === 'table' && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {[
+                { id: 'all', label: 'Semua' },
+                { id: 'active', label: 'Aktif' },
+                { id: 'manual', label: 'Reserved/Pool' },
+                { id: 'down', label: 'Down' },
+                { id: 'conflict', label: 'Konflik' },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition ${
+                    statusFilter === pill.id
+                      ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
           <button
@@ -216,19 +433,45 @@ export const IpamSubnetDetail = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {(subnet.entries || []).length === 0 ? (
+                {filteredEntries.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                      Belum ada IP terpakai atau di-reserve pada subnet ini.
+                      {(subnet.entries || []).length === 0
+                        ? 'Belum ada IP terpakai atau di-reserve pada subnet ini.'
+                        : 'Tidak ada IP yang cocok dengan filter / pencarian saat ini.'}
                     </td>
                   </tr>
                 ) : (
-                  subnet.entries.map((e, idx) => {
+                  filteredEntries.map((e, idx) => {
                     const isConflict = conflictIpsSet.has(e.ip);
+                    const isSearchMatch =
+                      q &&
+                      (e.ip.toLowerCase().includes(q) ||
+                        (e.devName || '').toLowerCase().includes(q) ||
+                        (e.ifName || '').toLowerCase().includes(q) ||
+                        (e.label || '').toLowerCase().includes(q));
                     return (
-                      <tr key={`${e.ip}-${e.portId || idx}`} className="hover:bg-slate-800/40">
+                      <tr
+                        key={`${e.ip}-${e.portId || idx}`}
+                        className={isSearchMatch ? 'bg-cyan-500/10 hover:bg-cyan-500/15' : 'hover:bg-slate-800/40'}
+                      >
                         <td className="px-4 py-2.5 font-mono font-bold text-cyan-300">
-                          {e.ip}
+                          <div className="flex items-center gap-1.5">
+                            {auditResult && (
+                              <span
+                                className={`inline-block w-2 h-2 rounded-full ${
+                                  aliveIpSet.has(e.ip) ? 'bg-emerald-400' : 'bg-slate-600'
+                                }`}
+                                title={aliveIpSet.has(e.ip) ? 'Ping: Alive' : 'Ping: No reply'}
+                              />
+                            )}
+                            <span>{e.ip}</span>
+                          </div>
+                          {auditResult?.ptrMap?.[e.ip] && (
+                            <div className="text-[10px] font-sans font-normal text-slate-400">
+                              PTR: {auditResult.ptrMap[e.ip]}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-2.5 font-semibold text-slate-100">
                           {e.devName || e.label || '-'}
