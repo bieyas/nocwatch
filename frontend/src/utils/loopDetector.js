@@ -143,8 +143,9 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
       .map(([v]) => v);
 
     const hasStorm = maxUtil >= 75 || hasSpike || totalErr > 0;
-    const rawSuspect = !isRoutedBoundary && (hasStorm || (l2Involved && sharedVlans.length > 0));
-    const isSuspect = !isWhitelisted && rawSuspect;
+    const needsL2Audit = !hasStorm && !isRoutedBoundary && l2Involved && sharedVlans.length > 0;
+    const isSuspect = !isWhitelisted && !isRoutedBoundary && hasStorm;
+    const ringType = isSuspect ? 'suspect_loop' : !isWhitelisted && needsL2Audit ? 'audit_l2' : 'redundant_ring';
 
     const sig = groupEdges.map((e) => e.id).sort().join('|');
     seenSignatures.add(sig);
@@ -152,7 +153,7 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
     rings.push({
       id: ringId,
       signature: sig,
-      type: isSuspect ? 'suspect_loop' : 'redundant_ring',
+      type: ringType,
       isWhitelisted,
       isRoutedBoundary,
       nodeIds: [aId, bId],
@@ -163,7 +164,7 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
       ],
       sharedVlans,
       maxUtil,
-      confidence: isSuspect
+      confidence: isSuspect || ringType === 'audit_l2'
         ? computeConfidence({
             hasSpike,
             totalErr,
@@ -179,8 +180,8 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
         ? `Jalur ganda Routed L3 (/30-/31) — bukan broadcast domain L2`
         : hasStorm
         ? `Jalur ganda aktif dengan anomali beban (${maxUtil.toFixed(1)}%)${hasSpike ? ' + spike mendadak' : ''}${totalErr > 0 ? ' + error port' : ''}`
-        : sharedVlans.length > 0 && l2Involved
-        ? `Jalur ganda L2 membawa VLAN sama (${sharedVlans.slice(0, 4).join(', ')}) — pastikan LACP/RSTP aktif`
+        : ringType === 'audit_l2'
+        ? `Jalur ganda L2 membawa VLAN sama (${sharedVlans.slice(0, 4).join(', ')}) tanpa gejala storm — pastikan LACP/RSTP aktif`
         : `${groupEdges.length} link paralel aktif (Redundant / LACP)`,
     });
   }
@@ -218,7 +219,8 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
             const ringNodes = pathNodes.map((id) => nodeMap.get(id)).filter(Boolean);
             const l2Count = ringNodes.filter(isLayer2Device).length;
             const routedEdgesCount = ringEdges.filter(isEdgeRoutedL3).length;
-            const isRoutedBoundary = routedEdgesCount >= Math.ceil(ringEdges.length / 2);
+            // A single L3 routed (/30 or /31) boundary breaks the L2 broadcast cycle
+            const isRoutedBoundary = routedEdgesCount >= 1;
 
             const maxUtil = Math.max(...ringEdges.map(getEdgeMaxUtil));
             const highUtilEdges = ringEdges.filter((e) => getEdgeMaxUtil(e) >= 75).length;
@@ -237,13 +239,14 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
               .map(([v]) => v);
 
             const hasStorm = highUtilEdges >= 2 || hasSpike || (maxUtil >= 80 && totalErr > 0);
-            const rawSuspect = !isRoutedBoundary && (hasStorm || (l2Count >= 2 && sharedVlans.length > 0));
-            const isSuspect = !isWhitelisted && rawSuspect;
+            const needsL2Audit = !hasStorm && !isRoutedBoundary && l2Count >= 2 && sharedVlans.length > 0;
+            const isSuspect = !isWhitelisted && !isRoutedBoundary && hasStorm;
+            const ringType = isSuspect ? 'suspect_loop' : !isWhitelisted && needsL2Audit ? 'audit_l2' : 'redundant_ring';
 
             rings.push({
               id: ringId,
               signature: sig,
-              type: isSuspect ? 'suspect_loop' : 'redundant_ring',
+              type: ringType,
               isWhitelisted,
               isRoutedBoundary,
               nodeIds: [...pathNodes],
@@ -251,7 +254,7 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
               nodeNames: ringNodes.map((n) => n.data?.sysName || n.data?.label || n.id),
               sharedVlans,
               maxUtil,
-              confidence: isSuspect
+              confidence: isSuspect || ringType === 'audit_l2'
                 ? computeConfidence({
                     hasSpike,
                     totalErr,
@@ -267,8 +270,8 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
                 ? `Ring terisolasi batas Routed L3 (/30-/31) — aman dari L2 broadcast loop`
                 : hasStorm
                 ? `Ring aktif dengan ${highUtilEdges} link beban tinggi (Peak ${maxUtil.toFixed(1)}%)${hasSpike ? ' + spike mendadak' : ''}${totalFlaps >= 3 ? ` + flapping (${totalFlaps}x)` : ''}`
-                : isSuspect
-                ? `Ring melibatkan ${l2Count} perangkat L2 dengan VLAN sama (${sharedVlans.slice(0, 4).join(', ')}) — cek STP/RSTP`
+                : ringType === 'audit_l2'
+                ? `Ring melibatkan ${l2Count} perangkat L2 dengan VLAN sama (${sharedVlans.slice(0, 4).join(', ')}) tanpa gejala storm — verifikasi STP/RSTP`
                 : `Topologi Ring ${pathNodes.length} node normal (Redundant Path)`,
             });
           }
@@ -362,8 +365,11 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
     }
   }
 
+  const typeOrder = { suspect_loop: 0, audit_l2: 1, redundant_ring: 2 };
   rings.sort((a, b) => {
-    if (a.type !== b.type) return a.type === 'suspect_loop' ? -1 : 1;
+    const ta = typeOrder[a.type] ?? 2;
+    const tb = typeOrder[b.type] ?? 2;
+    if (ta !== tb) return ta - tb;
     return b.maxUtil - a.maxUtil;
   });
 
@@ -371,6 +377,7 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
     rings,
     stormSuspects,
     suspectLoopCount: rings.filter((r) => r.type === 'suspect_loop').length + stormSuspects.length,
-    redundantRingCount: rings.filter((r) => r.type === 'redundant_ring').length,
+    auditL2Count: rings.filter((r) => r.type === 'audit_l2').length,
+    redundantRingCount: rings.filter((r) => r.type !== 'suspect_loop').length,
   };
 }

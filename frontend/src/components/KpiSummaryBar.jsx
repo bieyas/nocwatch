@@ -92,7 +92,6 @@ export const KpiSummaryBar = ({
     let peakUtil = -1;
     let peakRateEdge = null;
     let peakRateBps = 0;
-    let totalTrafficBps = 0;
 
     for (const edge of edges) {
       const hs = edge.data?.healthStatus || 'online';
@@ -110,7 +109,6 @@ export const KpiSummaryBar = ({
       if (traffic) {
         const util = Number(traffic.utilizationPct || 0);
         const rateBps = Number(traffic.peakBps ?? traffic.maxBps ?? 0);
-        totalTrafficBps += rateBps;
         if (util > peakUtil) {
           peakUtil = util;
           peakEdge = edge;
@@ -140,7 +138,7 @@ export const KpiSummaryBar = ({
       peakEdge: peakEdge || peakRateEdge,
       peakUtil: peakUtil >= 0 ? peakUtil : 0,
       peakRateBps,
-      totalTrafficBps,
+      peakEdgeBps: Number((peakEdge || peakRateEdge)?.data?.traffic?.peakBps ?? (peakEdge || peakRateEdge)?.data?.traffic?.maxBps ?? peakRateBps ?? 0),
       popList: Array.from(popCounts.entries()),
     };
   }, [nodes, edges]);
@@ -303,9 +301,9 @@ export const KpiSummaryBar = ({
           <span className={`font-bold font-mono ${stats.peakUtil >= 80 ? 'text-rose-400' : stats.peakUtil >= 50 ? 'text-amber-300' : 'text-cyan-300'}`}>
             {stats.peakUtil.toFixed(1)}%
           </span>
-          {stats.totalTrafficBps > 0 && (
+          {stats.peakEdgeBps > 0 && (
             <span className="hidden xl:inline text-[11px] text-slate-400 font-mono">
-              • Σ {formatBps(stats.totalTrafficBps)}
+              • {formatBps(stats.peakEdgeBps)}
             </span>
           )}
         </button>

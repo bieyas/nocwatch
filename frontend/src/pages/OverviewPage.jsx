@@ -80,7 +80,7 @@ export const OverviewPage = ({
 
     const degradedEdges = edges.filter((e) => e.data?.healthStatus === 'degraded').length;
     const offlineEdges = edges.filter((e) => e.data?.healthStatus === 'offline').length;
-    const totalTrafficBps = trafficLinks.reduce((acc, item) => acc + item.maxBps, 0);
+    const topPeakLink = trafficLinks[0] || null;
 
     return {
       totalDevices: deviceNodes.length,
@@ -92,8 +92,9 @@ export const OverviewPage = ({
       opticalAlerts,
       topWorstOptical: opticalPorts.slice(0, 6),
       topTrafficLinks: trafficLinks.slice(0, 6),
-      peakUtil: trafficLinks[0]?.util || 0,
-      totalTrafficBps,
+      peakUtil: topPeakLink?.util || 0,
+      peakLinkBps: topPeakLink?.maxBps || 0,
+      peakLinkName: topPeakLink ? `${topPeakLink.srcName} ↔ ${topPeakLink.tgtName}` : '',
       popList: Array.from(popMap.values()),
       maintenanceNodes,
       maintenanceEdges,
@@ -181,8 +182,10 @@ export const OverviewPage = ({
             <Gauge size={16} className="text-cyan-400" />
           </div>
           <div className="text-2xl font-bold font-mono text-white">{summary.peakUtil.toFixed(1)}%</div>
-          <div className="text-[11px] text-slate-400 font-mono">
-            Agregat: {formatBps(summary.totalTrafficBps)}
+          <div className="text-[11px] text-slate-400 font-mono truncate" title={summary.peakLinkName}>
+            {summary.peakLinkBps > 0
+              ? `${formatBps(summary.peakLinkBps)} • ${summary.peakLinkName}`
+              : 'Belum ada trafik aktif'}
           </div>
         </div>
       </div>
