@@ -226,6 +226,7 @@ export const CapacityPage = ({
                 src={`/api/topology/ports/${encodeURIComponent(graphModal.portId)}/graph?range=${graphModal.range}&t=${graphModal.tick}`}
                 alt={graphModal.title}
                 className="w-full max-w-2xl mx-auto h-auto rounded-lg"
+                style={{ filter: 'invert(0.92) hue-rotate(180deg) contrast(1.08)' }}
                 onError={() => setGraphModal((prev) => (prev ? { ...prev, error: true } : null))}
               />
             )}
