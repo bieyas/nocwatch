@@ -103,7 +103,7 @@ export const Navbar = ({
   const activeTopo = topologies.find((t) => t.id === activeTopologyId) || { id: 'default', name: 'Topologi Utama', mode: 'all' };
 
   return (
-    <header className="h-14 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between z-30 shrink-0 gap-2 sm:gap-3 select-none">
+    <header className="h-14 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between relative z-40 shrink-0 gap-2 sm:gap-3 select-none">
       {/* 1. Left: Brand & Compact Telemetry Counters */}
       <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 min-w-0">
         <div className="flex items-center gap-2 min-w-0">

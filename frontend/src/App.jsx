@@ -40,11 +40,9 @@ import { BottomSheet } from './components/BottomSheet';
 import { MobileDeviceList } from './components/MobileDeviceList';
 import { SettingsModal } from './components/SettingsModal';
 import { LinkInspectorHUD } from './components/LinkInspectorHUD';
-import { LinkMatrixModal } from './components/LinkMatrixModal';
 import { ManualLinkModal } from './components/ManualLinkModal';
 import { CableAlertBanner } from './components/CableAlertBanner';
 import { CommandPalette } from './components/CommandPalette';
-import { IncidentHistoryModal } from './components/IncidentHistoryModal';
 import { IpamModal } from './components/IpamModal';
 import { TopologyManagerModal } from './components/TopologyManagerModal';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
@@ -57,6 +55,8 @@ const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ de
 const OpticalPage = lazy(() => import('./pages/OpticalPage').then((m) => ({ default: m.OpticalPage })));
 const CapacityPage = lazy(() => import('./pages/CapacityPage').then((m) => ({ default: m.CapacityPage })));
 const IpamPage = lazy(() => import('./pages/IpamPage').then((m) => ({ default: m.IpamPage })));
+const IncidentsPage = lazy(() => import('./pages/IncidentsPage').then((m) => ({ default: m.IncidentsPage })));
+const LinkMatrixPage = lazy(() => import('./pages/LinkMatrixPage').then((m) => ({ default: m.LinkMatrixPage })));
 const LoopTracePage = lazy(() => import('./pages/LoopTracePage').then((m) => ({ default: m.LoopTracePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 import { usePersistedState } from './hooks/usePersistedState';
@@ -74,7 +74,6 @@ export default function App() {
   const [vlans, setVlans] = useState([]);
   const [selectedVlan, setSelectedVlan] = useState(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState(null);
-  const [showLinkMatrix, setShowLinkMatrix] = useState(false);
   const [showManualLinkModal, setShowManualLinkModal] = useState(false);
   const [connectingFromNodeId, setConnectingFromNodeId] = useState(null);
   const [watchlistState, setWatchlistState] = useState({ open: false, tab: 'optical' });
@@ -162,7 +161,6 @@ export default function App() {
   const [showLegendModal, setShowLegendModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
-  const [showIncidentModal, setShowIncidentModal] = useState(false);
   const [showIpamModal, setShowIpamModal] = useState(false);
   const [ipamInitialSearch, setIpamInitialSearch] = useState('');
   const [topologies, setTopologies] = useState([{ id: 'default', name: 'Topologi Utama', mode: 'all', includedDeviceIds: [] }]);
@@ -1362,9 +1360,9 @@ export default function App() {
         onSavePositions={handleSavePositions}
         onAutoArrange={handleAutoArrange}
         onOpenSettings={() => setShowSettingsModal(true)}
-        onOpenLinkMatrix={() => setShowLinkMatrix(true)}
+        onOpenLinkMatrix={() => setActivePage('link-matrix')}
         onOpenCommandPalette={() => setShowCommandPalette(true)}
-        onOpenIncidentHistory={() => setShowIncidentModal(true)}
+        onOpenIncidentHistory={() => setActivePage('incidents')}
         onOpenIpam={() => {
           setIpamInitialSearch('');
           setShowIpamModal(true);
@@ -1429,8 +1427,6 @@ export default function App() {
               ),
               suspectLoops: loopAnalysis.suspectLoopCount,
             }}
-            onOpenIncidentHistory={() => setShowIncidentModal(true)}
-            onOpenLinkMatrix={() => setShowLinkMatrix(true)}
             onOpenLoopDetector={() => setShowLoopModal(true)}
           />
         )}
@@ -1462,7 +1458,7 @@ export default function App() {
             />
           )}
 
-          {(activePage === 'overview' || (!kioskMode && ['optical', 'capacity', 'ipam', 'loop-trace', 'settings'].includes(activePage))) ? (
+          {(activePage === 'overview' || (!kioskMode && ['optical', 'capacity', 'ipam', 'incidents', 'link-matrix', 'loop-trace', 'settings'].includes(activePage))) ? (
             <Suspense
               fallback={
                 <div className="flex-1 h-full flex items-center justify-center bg-slate-950 text-xs text-slate-400">
@@ -1514,6 +1510,25 @@ export default function App() {
                     setActivePage('topology');
                     handleFocusDeviceOnMap(dev);
                   }}
+                />
+              ) : activePage === 'incidents' && !kioskMode ? (
+                <IncidentsPage
+                  nodes={visibleSourceNodes}
+                  onFocusDeviceOnTopology={(dev) => {
+                    setActivePage('topology');
+                    handleFocusDeviceOnMap(dev);
+                  }}
+                />
+              ) : activePage === 'link-matrix' && !kioskMode ? (
+                <LinkMatrixPage
+                  edges={edges}
+                  nodes={nodes}
+                  onSelectEdgeOnTopology={(edge) => {
+                    setActivePage('topology');
+                    setSelectedEdgeId(edge.id);
+                    handleFocusLink(edge);
+                  }}
+                  onRestoreHiddenEdge={(edgeId) => handleUpdateEdgeOverride(edgeId, { hidden: false })}
                 />
               ) : activePage === 'loop-trace' && !kioskMode ? (
                 <LoopTracePage
@@ -2064,19 +2079,6 @@ export default function App() {
         onSave={handleSaveManualEdge}
       />
 
-      {/* Link Matrix Modal (Daftar Seluruh Kabel) */}
-      <LinkMatrixModal
-        isOpen={showLinkMatrix}
-        onClose={() => setShowLinkMatrix(false)}
-        edges={edges}
-        nodes={nodes}
-        onSelectLink={(edge) => {
-          setSelectedEdgeId(edge.id);
-          handleFocusLink(edge);
-        }}
-        onRestoreHiddenEdge={(edgeId) => handleUpdateEdgeOverride(edgeId, { hidden: false })}
-      />
-
       {/* Settings Modal */}
       <SettingsModal 
         isOpen={showSettingsModal}
@@ -2104,14 +2106,6 @@ export default function App() {
           setIpamInitialSearch(q || '');
           setShowIpamModal(true);
         }}
-      />
-
-      {/* 24h Incident & Flapping History Modal */}
-      <IncidentHistoryModal
-        isOpen={showIncidentModal}
-        onClose={() => setShowIncidentModal(false)}
-        nodes={visibleSourceNodes}
-        onFocusDevice={handleFocusDeviceOnMap}
       />
 
       {/* IPAM Modal */}
