@@ -8,6 +8,7 @@ import {
   Table2,
   Globe2,
   Repeat,
+  Radar,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -52,6 +53,11 @@ export const Sidebar = ({
       id: 'ipam',
       label: 'IPAM Subnet',
       icon: Globe2,
+    },
+    {
+      id: 'loop-trace',
+      label: 'Loop & FDB Trace',
+      icon: Radar,
     },
   ];
 

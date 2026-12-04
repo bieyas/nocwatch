@@ -59,6 +59,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { OpticalPage } from './pages/OpticalPage';
 import { CapacityPage } from './pages/CapacityPage';
 import { IpamPage } from './pages/IpamPage';
+import { LoopTracePage } from './pages/LoopTracePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { usePersistedState } from './hooks/usePersistedState';
 import { BlastRadiusPanel } from './components/BlastRadiusPanel';
@@ -1503,6 +1504,14 @@ export default function App() {
             <IpamPage
               nodes={visibleSourceNodes}
               activeTopo={topologies.find((t) => t.id === activeTopologyId) || null}
+              onFocusDeviceOnTopology={(dev) => {
+                setActivePage('topology');
+                handleFocusDeviceOnMap(dev);
+              }}
+            />
+          ) : activePage === 'loop-trace' && !kioskMode ? (
+            <LoopTracePage
+              nodes={visibleSourceNodes}
               onFocusDeviceOnTopology={(dev) => {
                 setActivePage('topology');
                 handleFocusDeviceOnMap(dev);
