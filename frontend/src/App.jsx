@@ -35,6 +35,7 @@ import { MediaConverterNode } from './components/MediaConverterNode';
 import { MetroCloudNode } from './components/MetroCloudNode';
 import { InternetCloudNode } from './components/InternetCloudNode';
 import { NetworkEdge } from './components/NetworkEdge';
+import { computeEdgeCorridorLanes } from './utils/edgeCorridor';
 import { Navbar } from './components/Navbar';
 import { CanvasDock } from './components/CanvasDock';
 import { BottomSheet } from './components/BottomSheet';
@@ -115,7 +116,22 @@ export default function App() {
   }, [globalViewMode]);
   const [hidePingProbes, setHidePingProbes] = useState(true);
   const [showTrafficHeatmap, setShowTrafficHeatmap] = useState(false);
-  const [edgeRoutingMode, setEdgeRoutingMode] = useState('orthogonal'); // 'orthogonal' | 'curve'
+  const [edgeRoutingMode, setEdgeRoutingMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('noc_edge_routing_mode');
+      return saved === 'curve' || saved === 'orthogonal' ? saved : 'orthogonal';
+    } catch {
+      return 'orthogonal';
+    }
+  }); // 'orthogonal' | 'curve'
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('noc_edge_routing_mode', edgeRoutingMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [edgeRoutingMode]);
   const [groupSelectMode, setGroupSelectMode] = useState(false);
   const [activeLayer, setActiveLayer] = useState('physical'); // 'physical' | 'manual' | 'all'
   const [stats, setStats] = useState({ totalDevices: 0, totalAutoEdges: 0, totalManualEdges: 0 });
@@ -1238,19 +1254,21 @@ export default function App() {
       activeEdges = activeEdges.filter(e => e.data?.isPhysicalLink !== false);
     }
 
-    // 1. Group edges to calculate parallel lane offsets
+    // 1. Group edges to calculate parallel lane offsets & global corridor lanes
     const pairGroups = new Map();
     for (const e of activeEdges) {
       const pairKey = [e.source, e.target].sort().join('---');
       if (!pairGroups.has(pairKey)) pairGroups.set(pairKey, []);
       pairGroups.get(pairKey).push(e);
     }
+    const corridorLanes = computeEdgeCorridorLanes(activeEdges, visibleSourceNodes);
 
     return activeEdges.map(e => {
       const pairKey = [e.source, e.target].sort().join('---');
       const group = pairGroups.get(pairKey) || [e];
       const parallelIndex = group.indexOf(e);
       const parallelTotal = group.length;
+      const lane = corridorLanes.get(e.id);
 
       const edgeVlans = e.data?.vlans || [];
       let isHighlighted = false;
@@ -1310,6 +1328,9 @@ export default function App() {
             handleUpdateEdgeOverride(edgeId, { waypoints }, persist),
           parallelIndex,
           parallelTotal,
+          corridorCenterX: lane?.corridorCenterX ?? null,
+          corridorOffsetX: lane?.corridorOffsetX ?? 0,
+          cBracketOffset: lane?.cBracketOffset ?? 32,
           isHighlighted,
           isDimmed,
           traceRole,
@@ -1317,7 +1338,7 @@ export default function App() {
         }
       };
     });
-  }, [edges, visibleNodeIds, selectedVlan, highlightedRing, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
+  }, [edges, visibleNodeIds, visibleSourceNodes, selectedVlan, highlightedRing, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
 
   return (
     <div className="w-screen h-screen flex flex-col bg-[#080c14] select-none overflow-hidden">

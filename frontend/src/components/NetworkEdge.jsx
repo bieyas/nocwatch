@@ -49,6 +49,9 @@ export const NetworkEdge = memo(({
     healthSummary = '',
     parallelIndex = 0,
     parallelTotal = 1,
+    corridorCenterX = null,
+    corridorOffsetX = 0,
+    cBracketOffset = 32,
     isDimmed = false,
     isHighlighted = false,
     traceRole = null,
@@ -66,6 +69,7 @@ export const NetworkEdge = memo(({
   const { sx, sy, sPos, tx, ty, tPos } = getDynamicEdgeAnchors({
     sourceNode,
     targetNode,
+    internalNodes,
     fallbackSourceX: sourceX,
     fallbackSourceY: sourceY,
     fallbackSourcePos: sourcePosition,
@@ -107,6 +111,7 @@ export const NetworkEdge = memo(({
         targetId: target,
         internalNodes,
         offsetDistance,
+        corridorOffsetX,
         routingMode: effectiveRouting
       });
 
@@ -132,7 +137,8 @@ export const NetworkEdge = memo(({
         targetY: ty + offsetDistance,
         targetPosition: tPos,
         borderRadius: 16,
-        offset: 24 + Math.abs(offsetDistance)
+        centerX: corridorCenterX ?? undefined,
+        offset: sPos === tPos ? cBracketOffset + Math.abs(offsetDistance) : 24 + Math.abs(offsetDistance)
       });
 
   // Determine media + health styling

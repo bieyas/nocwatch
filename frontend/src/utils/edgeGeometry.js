@@ -1,4 +1,5 @@
 import { Position } from '@xyflow/react';
+import { pickOuterSideForColumn } from './edgeCorridor';
 
 /**
  * Compute the closest left/right exit & entry coordinates and Positions
@@ -8,6 +9,7 @@ import { Position } from '@xyflow/react';
 export function getDynamicEdgeAnchors({
   sourceNode,
   targetNode,
+  internalNodes = [],
   fallbackSourceX,
   fallbackSourceY,
   fallbackSourcePos,
@@ -68,8 +70,22 @@ export function getDynamicEdgeAnchors({
     };
   }
 
-  // Case 3: Nodes overlap horizontally (e.g. stacked vertically) -> Same-side C-bracket corridor
-  if (tgtCenterX >= srcCenterX) {
+  // Case 3: Nodes overlap horizontally (e.g. stacked vertically) -> Least-congested outer C-bracket corridor
+  const allBoxes = internalNodes
+    .filter((n) => n?.internals?.positionAbsolute || n?.position)
+    .map((n) => {
+      const p = n.internals?.positionAbsolute || n.position;
+      const w = n.measured?.width || 352;
+      return { left: p.x, right: p.x + w, centerX: p.x + w / 2 };
+    });
+
+  const outerSide = pickOuterSideForColumn(
+    { left: srcLeft, right: srcRight, centerX: srcCenterX },
+    { left: tgtLeft, right: tgtRight, centerX: tgtCenterX },
+    allBoxes
+  );
+
+  if (outerSide === 'right') {
     return {
       sx: srcRight,
       sy,
