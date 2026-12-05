@@ -257,3 +257,35 @@ export function querySyslogEvents({ category, sourceIp, mac, search, limit = 100
   }
   return filtered;
 }
+
+/**
+ * Clear stored syslog events (all, or filtered by category e.g. 'loop_protect').
+ */
+export function clearSyslogEvents({ category } = {}) {
+  const before = events.length;
+  const cleanCat = category ? String(category).trim() : '';
+
+  if (cleanCat) {
+    events = events.filter((e) => e.category !== cleanCat);
+  } else {
+    events = [];
+  }
+
+  lastReceivedAt = events.length > 0 ? events[0].timestamp : null;
+
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const chronological = [...events].reverse();
+    const content = chronological.length
+      ? chronological.map((e) => JSON.stringify(e)).join('\n') + '\n'
+      : '';
+    fs.writeFileSync(LOG_FILE, content, 'utf8');
+  } catch (err) {
+    console.warn('[Syslog] Gagal menulis ulang file log saat clear:', err.message);
+  }
+
+  return {
+    removedCount: Math.max(0, before - events.length),
+    remainingCount: events.length
+  };
+}

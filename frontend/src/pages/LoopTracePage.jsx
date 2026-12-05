@@ -14,6 +14,8 @@ import {
   Layers,
   ShieldAlert,
   HelpCircle,
+  Trash2,
+  X,
 } from 'lucide-react';
 
 function formatTime(iso) {
@@ -33,6 +35,8 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
   const [activeTab, setActiveTab] = useState('history'); // 'history' | 'fdb' | 'syslog'
   const [showSetupGuide, setShowSetupGuide] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   // Loop Analysis State
   const [analysis, setAnalysis] = useState(null);
@@ -178,6 +182,24 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
     }
   };
 
+  const handleClearLogs = async (category = '') => {
+    setClearing(true);
+    try {
+      const url = category ? `/api/syslog/events?category=${encodeURIComponent(category)}` : '/api/syslog/events';
+      const res = await fetch(url, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Gagal membersihkan log');
+      if (data.status) setSyslogStatus(data.status);
+      setClearModalOpen(false);
+      await Promise.all([loadLoopAnalysis(false), loadSyslogEvents()]);
+    } catch (err) {
+      setAnalysisError(err.message || 'Gagal membersihkan log syslog');
+      setClearModalOpen(false);
+    } finally {
+      setClearing(false);
+    }
+  };
+
   const status = analysis?.status || syslogStatus;
   const fdbCache = analysis?.fdbCache || traceResult?.fdbCache;
 
@@ -245,6 +267,17 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
                 className={analysisLoading || traceLoading || syslogLoading ? 'animate-spin' : ''}
               />
               Refresh FDB
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setClearModalOpen(true)}
+              disabled={!status?.totalStored}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-rose-950/60 hover:bg-rose-900/70 border border-rose-700/60 text-rose-200 transition-colors disabled:opacity-40"
+              title="Bersihkan log simulasi / syslog tersimpan"
+            >
+              <Trash2 size={14} />
+              Bersihkan Log
             </button>
           </div>
         </div>
@@ -686,6 +719,74 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
           </div>
         )}
       </div>
+
+      {/* Clear Syslog Confirmation Modal */}
+      {clearModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          onClick={() => !clearing && setClearModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300">
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Bersihkan Log Syslog &amp; Loop</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Total tersimpan: {status?.totalStored ?? 0} log ({status?.loopProtectCount ?? 0} loop_protect)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => setClearModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Pilih apakah ingin menghapus hanya hasil deteksi/simulasi <code className="text-cyan-300">loop_protect</code> atau seluruh log syslog yang tersimpan di server.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => setClearModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+              >
+                Batal
+              </button>
+              {(status?.loopProtectCount ?? 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => handleClearLogs('loop_protect')}
+                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold disabled:opacity-50"
+                >
+                  {clearing ? 'Menghapus...' : 'Hapus Loop Protect Saja'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => handleClearLogs('')}
+                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold disabled:opacity-50"
+              >
+                {clearing ? 'Menghapus...' : 'Hapus Semua Log'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import express from 'express';
-import { getSyslogStatus, querySyslogEvents } from '../services/syslogReceiver.js';
+import { clearSyslogEvents, getSyslogStatus, querySyslogEvents } from '../services/syslogReceiver.js';
 import { traceMacAddress, analyzeLoopReflectors } from '../services/fdbTrace.js';
 
 export const syslogRouter = express.Router();
@@ -64,4 +64,17 @@ syslogRouter.get('/loop-analysis', async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
+});
+
+/**
+ * DELETE /api/syslog/events?category=loop_protect
+ */
+syslogRouter.delete('/events', (req, res) => {
+  const category = req.query.category ? String(req.query.category) : undefined;
+  const result = clearSyslogEvents({ category });
+  res.json({
+    success: true,
+    ...result,
+    status: getSyslogStatus()
+  });
 });
