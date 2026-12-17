@@ -181,7 +181,7 @@ export const LoopDetectorModal = ({
                       <button
                         type="button"
                         onClick={() => {
-                          onFocusDevice?.(s.node);
+                          onFocusDevice?.(s.node || s.nodeId);
                           onClose();
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 border border-slate-700 text-[11px] font-semibold flex items-center gap-1"
