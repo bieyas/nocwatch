@@ -72,12 +72,28 @@ export function parseSyslogPacket(rawText, remoteIp) {
   let category = 'system';
   let parsed = null;
 
+  // Detect RouterOS v7 "bridge RX looped packet" messages
+  // Example: "sfp-sfpplus5-Bilqis: bridge RX looped packet - MAC f4:1e:57:e1:07:ee -> 01:00:0c:cc:cc:cc VID 1 ETHERTYPE 0x88a8"
+  const rxLoopedMatch = msg.match(
+    /^(\S+?):\s+bridge\s+RX\s+looped\s+packet\s*-\s*MAC\s+([0-9a-fA-F:.-]{12,17})\s*->\s*([0-9a-fA-F:.-]{12,17})(?:\s+VID\s+(\d+))?(?:\s+ETHERTYPE\s+(0x[0-9a-fA-F]+))?/i
+  );
+
   // Detect MikroTik loop-protect / own-address loop messages
   // Example: "VLAN-ULUM-1501 received loop protect packet originated from 00:0A:F7:39:90:12 (VLAN-BERKAH-776)"
   const loopOriginMatch = msg.match(
     /^(\S+)\s+received\s+loop\s+protect\s+packet\s+originated\s+from\s+([0-9a-fA-F:.-]{12,17})(?:\s*\(([^)]+)\))?/i
   );
-  if (loopOriginMatch) {
+  if (rxLoopedMatch) {
+    category = 'loop_protect';
+    parsed = {
+      rxInterface: rxLoopedMatch[1],
+      originMac: normalizeMac(rxLoopedMatch[2]),
+      originInterface: null,
+      destMac: normalizeMac(rxLoopedMatch[3]),
+      vlanId: rxLoopedMatch[4] ? Number(rxLoopedMatch[4]) : null,
+      ethertype: rxLoopedMatch[5] || null
+    };
+  } else if (loopOriginMatch) {
     category = 'loop_protect';
     parsed = {
       rxInterface: loopOriginMatch[1],
@@ -87,11 +103,12 @@ export function parseSyslogPacket(rawText, remoteIp) {
   } else if (
     lower.includes('loop protect') ||
     lower.includes('own address') ||
-    lower.includes('loop detected')
+    lower.includes('loop detected') ||
+    lower.includes('rx looped packet')
   ) {
     category = 'loop_protect';
     const macMatch = msg.match(/([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})/);
-    const ifaceMatch = msg.match(/^([A-Za-z0-9_.-]+)\s+/);
+    const ifaceMatch = msg.match(/^([A-Za-z0-9_.:-]+?):?\s+/);
     parsed = {
       rxInterface: ifaceMatch ? ifaceMatch[1] : null,
       originMac: macMatch ? normalizeMac(macMatch[1]) : null,
