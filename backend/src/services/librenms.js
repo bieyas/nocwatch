@@ -179,24 +179,44 @@ export async function getDevices() {
  */
 function mapPortRow(p) {
   const ifSpeed = Number(p.ifSpeed || 0);
-  const inRate = Number(p.ifInOctets_rate || 0);
-  const outRate = Number(p.ifOutOctets_rate || 0);
-  const curUtilPct = ifSpeed > 0 ? (Math.max(inRate, outRate) * 8 * 100) / ifSpeed : 0;
+  let inRate = Number(p.ifInOctets_rate || 0);
+  let outRate = Number(p.ifOutOctets_rate || 0);
+  let inPps = Number(p.ifInUcastPkts_rate || 0);
+  let outPps = Number(p.ifOutUcastPkts_rate || 0);
+  const rawUtilPct = ifSpeed > 0 ? (Math.max(inRate, outRate) * 8 * 100) / ifSpeed : 0;
+
+  // Guard against LibreNMS 32-bit SNMP counter-wrap / reboot spikes (e.g. >120% of interface speed)
+  const isCounterGlitch = ifSpeed > 0 && rawUtilPct > 120;
+  if (isCounterGlitch) {
+    inRate = 0;
+    outRate = 0;
+    inPps = 0;
+    outPps = 0;
+  }
+
+  const totalPps = inPps + outPps;
+  const avgPktBytes = totalPps >= 1000 ? Math.round((inRate + outRate) / totalPps) : null;
+  const curUtilPct = isCounterGlitch ? 0 : rawUtilPct;
 
   const pidKey = String(p.port_id);
   const prevBase = portBaselineMap.get(pidKey);
   let suddenSpike = false;
+  let ppsSpike = false;
   let baselineUtilPct = Number(curUtilPct.toFixed(1));
 
   if (prevBase) {
     baselineUtilPct = Number(prevBase.emaUtilPct.toFixed(1));
-    if (curUtilPct >= 70 && curUtilPct - prevBase.emaUtilPct >= 40) {
+    if (!isCounterGlitch && curUtilPct >= 70 && curUtilPct - prevBase.emaUtilPct >= 40) {
       suddenSpike = true;
     }
-    const nextEma = suddenSpike ? prevBase.emaUtilPct : prevBase.emaUtilPct * 0.7 + curUtilPct * 0.3;
-    portBaselineMap.set(pidKey, { emaUtilPct: nextEma, lastUtilPct: curUtilPct, suddenSpike });
+    if (!isCounterGlitch && totalPps >= 25000 && prevBase.emaPps > 0 && totalPps >= prevBase.emaPps * 2.5) {
+      ppsSpike = true;
+    }
+    const nextEma = suddenSpike || isCounterGlitch ? prevBase.emaUtilPct : prevBase.emaUtilPct * 0.7 + curUtilPct * 0.3;
+    const nextEmaPps = ppsSpike || isCounterGlitch ? prevBase.emaPps : prevBase.emaPps * 0.7 + totalPps * 0.3;
+    portBaselineMap.set(pidKey, { emaUtilPct: nextEma, emaPps: nextEmaPps, lastUtilPct: curUtilPct, suddenSpike });
   } else {
-    portBaselineMap.set(pidKey, { emaUtilPct: curUtilPct, lastUtilPct: curUtilPct, suddenSpike: false });
+    portBaselineMap.set(pidKey, { emaUtilPct: curUtilPct, emaPps: totalPps, lastUtilPct: curUtilPct, suddenSpike: false });
   }
 
   return {
@@ -217,6 +237,11 @@ function mapPortRow(p) {
     ifOutErrors_rate: Number(p.ifOutErrors_rate || 0),
     ifInOctets_rate: inRate,
     ifOutOctets_rate: outRate,
+    ifInUcastPkts_rate: inPps,
+    ifOutUcastPkts_rate: outPps,
+    totalPps,
+    avgPktBytes,
+    ppsSpike,
     suddenSpike,
     baselineUtilPct,
     isPhysical: isPhysicalPort(p.ifName || p.ifDescr, p.ifType)
@@ -227,7 +252,7 @@ function mapPortRow(p) {
  * Get all ports for a specific device
  */
 export async function getDevicePorts(deviceId) {
-  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate';
+  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
   const data = await apiGet(`/devices/${deviceId}/ports?columns=${columns}`);
   if (!data || !data.ports) return [];
   return data.ports.map(mapPortRow);
@@ -237,7 +262,7 @@ export async function getDevicePorts(deviceId) {
  * Batch fetch ALL ports across all devices in 1 HTTP request
  */
 export async function getAllPortsBatch() {
-  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate';
+  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
   const data = await apiGet(`/ports?columns=${columns}`);
   if (!data || !data.ports) return [];
   return data.ports.map(mapPortRow);
