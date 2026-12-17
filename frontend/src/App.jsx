@@ -172,6 +172,14 @@ export default function App() {
     reactFlowInstanceRef.current = reactFlowInstance;
   }, [reactFlowInstance]);
 
+  // Clear stale ReactFlow instance whenever leaving the Topology Map so remounts wait for fresh onInit
+  useEffect(() => {
+    if (activePage !== 'topology') {
+      setReactFlowInstance(null);
+      reactFlowInstanceRef.current = null;
+    }
+  }, [activePage]);
+
   useEffect(() => {
     nodesRef.current = nodes;
   }, [nodes]);
@@ -844,22 +852,34 @@ export default function App() {
   }, [topologies, fetchTopology]);
 
   // Focus & highlight a specific device on map (works both inline and across page switches)
-  const handleFocusDeviceOnMap = useCallback((device) => {
-    if (!device) return;
+  const handleFocusDeviceOnMap = useCallback((deviceOrId) => {
+    if (!deviceOrId) return;
+    const targetId = typeof deviceOrId === 'string' ? deviceOrId : deviceOrId.id;
+    const liveNode =
+      nodesRef.current.find(
+        (n) =>
+          n.id === targetId ||
+          String(n.data?.deviceId) === String(targetId) ||
+          n.id === `dev-${targetId}`
+      ) || (typeof deviceOrId === 'object' ? deviceOrId : null);
+
+    if (!liveNode) return;
+
     setMobileTab('map');
     setSelectedEdgeId(null);
-    setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === device.id })));
+    setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === liveNode.id })));
 
     if (activePage === 'topology' && reactFlowInstanceRef.current) {
+      const pos = liveNode.position || { x: 0, y: 0 };
       setTimeout(() => {
         reactFlowInstanceRef.current?.setCenter(
-          device.position.x + 160,
-          device.position.y + 120,
+          pos.x + 160,
+          pos.y + 120,
           { zoom: 1.1, duration: 750 }
         );
       }, 60);
     } else {
-      pendingFocusRef.current = { type: 'node', target: device };
+      pendingFocusRef.current = { type: 'node', target: liveNode };
       setActivePage('topology');
     }
   }, [activePage, setNodes]);
@@ -1123,7 +1143,7 @@ export default function App() {
     }
   }, [activePage, nodes, setNodes]);
 
-  // Execute deferred focus/highlight once ReactFlow mounts after switching to Topology Map
+  // Execute deferred focus/highlight once fresh ReactFlow mounts after switching to Topology Map
   useEffect(() => {
     if (activePage !== 'topology' || !reactFlowInstance || !pendingFocusRef.current) return;
     const pending = pendingFocusRef.current;
@@ -1131,14 +1151,23 @@ export default function App() {
     const timer = setTimeout(() => {
       if (pending.type === 'node' && pending.target) {
         const liveNode = nodesRef.current.find((n) => n.id === pending.target.id) || pending.target;
+        const pos = liveNode.position || { x: 0, y: 0 };
+        setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === liveNode.id })));
         reactFlowInstance.setCenter(
-          liveNode.position.x + 160,
-          liveNode.position.y + 120,
+          pos.x + 160,
+          pos.y + 120,
           { zoom: 1.1, duration: 750 }
         );
       } else if (pending.type === 'edge' && pending.target) {
         const srcNode = nodesRef.current.find((n) => n.id === pending.target.source);
         const tgtNode = nodesRef.current.find((n) => n.id === pending.target.target);
+        setSelectedEdgeId(pending.target.id);
+        setNodes((prev) =>
+          prev.map((n) => ({
+            ...n,
+            selected: n.id === pending.target.source || n.id === pending.target.target,
+          }))
+        );
         if (srcNode && tgtNode) {
           reactFlowInstance.fitView({
             nodes: [srcNode, tgtNode],
@@ -1147,9 +1176,9 @@ export default function App() {
           });
         }
       }
-    }, 140);
+    }, 180);
     return () => clearTimeout(timer);
-  }, [activePage, reactFlowInstance]);
+  }, [activePage, reactFlowInstance, setNodes]);
 
   // Delete manual edge
   const handleDeleteManualEdge = useCallback(async (edgeId) => {
@@ -1810,7 +1839,7 @@ export default function App() {
             panOnDrag={groupSelectMode ? [1, 2] : true}
             selectionMode={SelectionMode.Partial}
             multiSelectionKeyCode={['Control', 'Meta', 'Shift']}
-            fitView
+            fitView={!pendingFocusRef.current}
             fitViewOptions={{ padding: 0.25 }}
             minZoom={0.15}
             maxZoom={2}
