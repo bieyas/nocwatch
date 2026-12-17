@@ -26,7 +26,11 @@ import {
   Monitor,
   ImageDown,
   Download,
-  Upload
+  Upload,
+  Bell,
+  BellOff,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 
 export const Navbar = ({
@@ -75,14 +79,23 @@ export const Navbar = ({
   onSelectTopology,
   onCreateTopology,
   onManageTopology,
-  showCanvasControls = true
+  showCanvasControls = true,
+  alertConfig = { enabled: true, soundEnabled: true },
+  activeAlertCount = 0,
+  onToggleAlertsEnabled,
+  onToggleAlertSound,
+  onTestAlertSound,
+  onOpenAlertModal,
+  onResetAckedAlerts
 }) => {
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showTopoMenu, setShowTopoMenu] = useState(false);
+  const [showAlertMenu, setShowAlertMenu] = useState(false);
   const [showMobileMetroInput, setShowMobileMetroInput] = useState(false);
   const [mobileMetroName, setMobileMetroName] = useState('Bilqis');
   const toolsMenuRef = useRef(null);
   const topoMenuRef = useRef(null);
+  const alertMenuRef = useRef(null);
   const restoreInputRef = useRef(null);
 
   // Close dropdowns when clicking outside
@@ -94,6 +107,9 @@ export const Navbar = ({
       }
       if (topoMenuRef.current && !topoMenuRef.current.contains(e.target)) {
         setShowTopoMenu(false);
+      }
+      if (alertMenuRef.current && !alertMenuRef.current.contains(e.target)) {
+        setShowAlertMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -415,6 +431,98 @@ export const Navbar = ({
           <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
           <span className="hidden sm:inline">Sync</span>
         </button>
+
+        {/* Real-Time Alert & Sound Controls */}
+        <div className="relative" ref={alertMenuRef}>
+          <button
+            type="button"
+            onClick={() => setShowAlertMenu((v) => !v)}
+            className={`relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+              !alertConfig.enabled
+                ? 'bg-slate-800/80 border-slate-700 text-slate-400'
+                : activeAlertCount > 0
+                ? 'bg-rose-950/90 border-rose-500/70 text-rose-200 animate-pulse'
+                : 'bg-slate-800/90 hover:bg-slate-700/80 border-slate-700 text-slate-200'
+            }`}
+            title={alertConfig.enabled ? 'Pengaturan Alert Real-Time & Suara' : 'Alert Real-Time Dimatikan'}
+          >
+            {alertConfig.enabled ? (
+              <Bell size={13} className={activeAlertCount > 0 ? 'text-rose-400' : 'text-cyan-400'} />
+            ) : (
+              <BellOff size={13} className="text-slate-500" />
+            )}
+            {activeAlertCount > 0 && alertConfig.enabled && (
+              <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                {activeAlertCount}
+              </span>
+            )}
+          </button>
+
+          {showAlertMenu && (
+            <div className="absolute right-0 top-full mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-2 z-50 text-xs space-y-1.5">
+              <div className="px-1.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Alert Real-Time NOC
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleAlertsEnabled?.()}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200"
+              >
+                <span className="flex items-center gap-2">
+                  {alertConfig.enabled ? <Bell size={13} className="text-emerald-400" /> : <BellOff size={13} className="text-rose-400" />}
+                  <span>Popup Alert</span>
+                </span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${alertConfig.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                  {alertConfig.enabled ? 'AKTIF' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleAlertSound?.()}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200"
+              >
+                <span className="flex items-center gap-2">
+                  {alertConfig.soundEnabled ? <Volume2 size={13} className="text-cyan-400" /> : <VolumeX size={13} className="text-slate-500" />}
+                  <span>Suara Alert</span>
+                </span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${alertConfig.soundEnabled ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-800 text-slate-400'}`}>
+                  {alertConfig.soundEnabled ? 'ON' : 'MUTE'}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onTestAlertSound?.()}
+                  className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-semibold"
+                >
+                  Tes Suara
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAlertModal?.();
+                    setShowAlertMenu(false);
+                  }}
+                  className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[11px] font-semibold"
+                >
+                  Lihat Alert
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetAckedAlerts?.();
+                  setShowAlertMenu(false);
+                }}
+                className="w-full px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-semibold"
+              >
+                Reset Sudah Dilihat
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Utility / Tools Menu */}
         <div className="relative" ref={toolsMenuRef}>
