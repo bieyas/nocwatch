@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Crosshair,
   Radar,
   RefreshCw,
@@ -19,9 +21,11 @@ export const LoopDetectorModal = ({
   onHighlightRing,
   onFocusDevice,
   onToggleSafeRing,
+  onMarkAllAuditSafe,
   onOpenLoopTrace,
 }) => {
   const [syslogHotspots, setSyslogHotspots] = useState([]);
+  const [showAuditRings, setShowAuditRings] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -46,9 +50,14 @@ export const LoopDetectorModal = ({
   const {
     rings = [],
     stormSuspects = [],
+    physicalErrorSuspects = [],
     suspectLoopCount = 0,
     redundantRingCount = 0,
   } = analysis || {};
+
+  const suspectRings = rings.filter((r) => r.type === 'suspect_loop');
+  const auditAndSafeRings = rings.filter((r) => r.type !== 'suspect_loop');
+  const auditL2Rings = auditAndSafeRings.filter((r) => r.type === 'audit_l2');
 
   return (
     <div
@@ -85,11 +94,17 @@ export const LoopDetectorModal = ({
         </div>
 
         {/* Summary Strip */}
-        <div className="px-4 py-3 border-b border-slate-800/80 grid grid-cols-3 gap-2.5 bg-slate-950/30">
+        <div className="px-4 py-3 border-b border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-slate-950/30">
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
             <div className="text-[10px] text-slate-400">Suspect Loop / Storm</div>
             <div className={`text-lg font-bold font-mono ${suspectLoopCount > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
               {suspectLoopCount}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+            <div className="text-[10px] text-slate-400">Anomali Fisik / CRC</div>
+            <div className={`text-lg font-bold font-mono ${physicalErrorSuspects.length > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
+              {physicalErrorSuspects.length}
             </div>
           </div>
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
@@ -98,7 +113,7 @@ export const LoopDetectorModal = ({
           </div>
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
             <div className="text-[10px] text-slate-400">Port Storm Suspect</div>
-            <div className={`text-lg font-bold font-mono ${stormSuspects.length > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
+            <div className={`text-lg font-bold font-mono ${stormSuspects.length > 0 ? 'text-rose-300' : 'text-slate-300'}`}>
               {stormSuspects.length}
             </div>
           </div>
@@ -204,8 +219,59 @@ export const LoopDetectorModal = ({
             </div>
           )}
 
+          {/* Physical / CRC Error Anomalies (non-loop) */}
+          {physicalErrorSuspects.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <AlertTriangle size={14} />
+                <span>Anomali Fisik / Packet Error ({physicalErrorSuspects.length})</span>
+              </div>
+              <div className="space-y-2">
+                {physicalErrorSuspects.map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-3 rounded-xl bg-amber-950/25 border border-amber-500/40 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-bold text-white flex items-center gap-2 flex-wrap">
+                          <span>{s.devName}</span>
+                          <span className="font-mono text-amber-300 text-[11px]">{s.portName}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-950 border border-amber-500/50 text-amber-200 font-mono text-[10px]">
+                            error {s.errRate}/s
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono text-[10px]">
+                            {s.utilPct}%
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-amber-100/90">{s.reason}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onFocusDevice?.(s.node || s.nodeId);
+                          onClose();
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 border border-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                      >
+                        <Crosshair size={12} />
+                        <span>Fokus Perangkat</span>
+                      </button>
+                    </div>
+                    <div className="p-2 rounded-lg bg-slate-950/80 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-1.5">
+                      <Wrench size={12} className="text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Saran Cek Fisik:</strong> {s.suggestedMitigation}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Rings & Cycles */}
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
               <RefreshCw size={13} className="text-cyan-400" />
               <span>Ring &amp; Jalur Ganda Terdeteksi ({rings.length})</span>
@@ -217,8 +283,49 @@ export const LoopDetectorModal = ({
                 <span>Tidak ada siklus tertutup (ring) atau jalur ganda aktif pada topologi &amp; layer ini.</span>
               </div>
             ) : (
-              <div className="space-y-2">
-                {rings.map((ring) => {
+              <div className="space-y-2.5">
+                {suspectRings.length === 0 && (
+                  <div className="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30 text-emerald-200 text-xs flex items-center gap-2">
+                    <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                    <span>Tidak ada ring dengan gejala storm / loop aktif saat ini.</span>
+                  </div>
+                )}
+
+                {/* Collapsible Audit RSTP & Safe Rings */}
+                {auditAndSafeRings.length > 0 && (
+                  <div className="rounded-xl bg-slate-950/60 border border-slate-800 overflow-hidden">
+                    <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-950/80">
+                      <button
+                        type="button"
+                        onClick={() => setShowAuditRings((v) => !v)}
+                        className="flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-cyan-300 transition-colors"
+                      >
+                        {showAuditRings ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                        <span>
+                          Ring Audit RSTP &amp; Jalur Aman ({auditAndSafeRings.length})
+                        </span>
+                        {auditL2Rings.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-500/40 text-indigo-300 text-[10px]">
+                            {auditL2Rings.length} Audit L2
+                          </span>
+                        )}
+                      </button>
+
+                      {auditL2Rings.length > 0 && onMarkAllAuditSafe && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkAllAuditSafe(auditL2Rings.map((r) => r.id))}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-700/60 text-[11px] font-semibold flex items-center gap-1"
+                        >
+                          <ShieldCheck size={12} />
+                          <span>Tandai Semua Audit Aman ({auditL2Rings.length})</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {(showAuditRings ? rings : suspectRings).map((ring) => {
                   const isSuspect = ring.type === 'suspect_loop';
                   const isAudit = ring.type === 'audit_l2';
                   return (

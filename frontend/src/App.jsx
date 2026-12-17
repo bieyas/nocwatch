@@ -48,6 +48,7 @@ import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
 import { PopGroupOverlay } from './components/PopGroupOverlay';
 import { LoopDetectorModal } from './components/LoopDetectorModal';
+import { RealtimeAlertDrawer } from './components/RealtimeAlertDrawer';
 import { Sidebar } from './components/layout/Sidebar';
 import { WallboardOverlay } from './components/layout/WallboardOverlay';
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
@@ -66,6 +67,7 @@ import { analyzeDeviceDependencies, evaluateLinkHealth } from './utils/linkHealt
 import { computeBlastRadius } from './utils/blastRadius';
 import { tracePacketPath } from './utils/packetTracer';
 import { detectRingsAndLoops } from './utils/loopDetector';
+import { playAlertTone } from './utils/alertSound';
 
 const VALID_PAGES = new Set([
   'topology',
@@ -209,6 +211,16 @@ export default function App() {
   const [packetTraceTargetId, setPacketTraceTargetId] = useState(null);
   const [packetTraceCuts, setPacketTraceCuts] = useState(() => new Set());
   const [kioskMode, setKioskMode] = useState(false);
+
+  const [alertConfig, setAlertConfig] = usePersistedState('noc_alert_config', {
+    enabled: true,
+    soundEnabled: true,
+  });
+  const [ackedAlertKeys, setAckedAlertKeys] = usePersistedState('noc_acked_alerts', []);
+  const [recentSyslogLoops, setRecentSyslogLoops] = useState([]);
+  const [alertModalOpen, setAlertModalOpen] = useState(false);
+  const seenAlertKeysRef = useRef(new Set());
+  const alertBaselineReadyRef = useRef(false);
 
   // Sync activePage with URL hash so browser refresh & Back/Forward preserve the opened page
   useEffect(() => {
@@ -1455,8 +1467,168 @@ export default function App() {
     });
   }, [edges, visibleNodeIds, visibleSourceNodes, selectedVlan, highlightedRing, selectedEdgeId, blastSimulation, packetTrace, packetTraceCuts, activeLayer, showTrafficHeatmap, edgeRoutingMode, handleUpdateEdgeOverride]);
 
+  // Poll recent loop_protect syslog events every 15s for real-time corner alerts
+  useEffect(() => {
+    let active = true;
+    const pollSyslog = async () => {
+      try {
+        const res = await fetch('/api/syslog/events?category=loop_protect&limit=5');
+        if (!res.ok) return;
+        const json = await res.json();
+        if (active && Array.isArray(json?.events)) {
+          setRecentSyslogLoops(json.events);
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    pollSyslog();
+    const timer = setInterval(pollSyslog, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  // Build deduplicated real-time alerts (new incidents only, excluding acknowledged)
+  const { activeRealtimeAlerts, allCurrentAlertKeys } = useMemo(() => {
+    const list = [];
+    const snapshotTs = cacheMeta?.updatedAt || null;
+    const nameMap = new Map(
+      visibleSourceNodes.map((n) => [n.id, n.data?.sysName || n.data?.label || n.id])
+    );
+
+    // 1. Offline infra devices (exclude ping probes)
+    for (const n of visibleSourceNodes) {
+      if (n.type && n.type !== 'deviceNode') continue;
+      if (n.data?.isPingProbe || n.data?.os === 'ping') continue;
+      if (n.data?.status !== 'up') {
+        const name = n.data?.sysName || n.data?.label || n.id;
+        list.push({
+          key: `dev-down:${n.id}`,
+          kind: 'device_down',
+          severity: 'critical',
+          title: `${name} DOWN`,
+          detail: `Perangkat tidak merespons (${n.data?.hostname || n.id})`,
+          nodeTarget: n,
+          createdAt: n.data?.lastPolled || snapshotTs,
+        });
+      }
+    }
+
+    // 2. Offline physical / manual links
+    for (const e of displayEdges) {
+      if (e.data?.isPhysicalLink === false) continue;
+      if (e.data?.healthStatus === 'offline') {
+        const src = nameMap.get(e.source) || e.source;
+        const tgt = nameMap.get(e.target) || e.target;
+        list.push({
+          key: `edge-down:${e.id}`,
+          kind: 'link_down',
+          severity: 'warning',
+          title: `Link Putus: ${src} ↔ ${tgt}`,
+          detail: `${e.data?.sourceLabel || '?'} ↔ ${e.data?.targetLabel || '?'}`,
+          edgeTarget: e,
+          createdAt: snapshotTs,
+        });
+      }
+    }
+
+    // 3. Recent syslog loop_protect / RX looped events (within last 30m of latest snapshot)
+    const refNow = snapshotTs || Date.now();
+    const cutoff = refNow - 30 * 60 * 1000;
+    for (const ev of recentSyslogLoops) {
+      const ts = Date.parse(ev.timestamp || ev.receivedAt || '') || 0;
+      if (ts < cutoff) continue;
+      list.push({
+        key: `syslog-loop:${ev.id}`,
+        kind: 'loop_syslog',
+        severity: 'critical',
+        title: `Loop Terdeteksi (${ev.hostTag || ev.sourceIp})`,
+        detail: `${ev.parsed?.rxInterface || 'port'}${ev.parsed?.originMac ? ` • MAC ${ev.parsed.originMac}` : ''}`,
+        createdAt: ev.timestamp || ev.receivedAt,
+      });
+    }
+
+    // 4. Port-level broadcast/PPS storm suspects
+    for (const s of loopAnalysis.stormSuspects || []) {
+      list.push({
+        key: `storm:${s.id}`,
+        kind: 'storm_suspect',
+        severity: 'critical',
+        title: `Suspect Storm: ${s.devName}:${s.portName}`,
+        detail: s.reason,
+        nodeTarget: s.node || s.nodeId,
+        createdAt: snapshotTs,
+      });
+    }
+
+    const allKeys = new Set(list.map((a) => a.key));
+    const ackSet = new Set(ackedAlertKeys);
+    const active = list.filter((a) => !ackSet.has(a.key));
+    return { activeRealtimeAlerts: active, allCurrentAlertKeys: allKeys };
+  }, [visibleSourceNodes, displayEdges, recentSyslogLoops, loopAnalysis.stormSuspects, ackedAlertKeys, cacheMeta?.updatedAt]);
+
+  // Play synthesized Web Audio alert only when genuinely NEW unacknowledged alerts appear
+  useEffect(() => {
+    if (visibleSourceNodes.length === 0) return;
+    if (!alertBaselineReadyRef.current) {
+      alertBaselineReadyRef.current = true;
+      seenAlertKeysRef.current = new Set(allCurrentAlertKeys);
+      return;
+    }
+
+    const newAlerts = activeRealtimeAlerts.filter((a) => !seenAlertKeysRef.current.has(a.key));
+    seenAlertKeysRef.current = new Set(allCurrentAlertKeys);
+
+    if (newAlerts.length > 0 && alertConfig.enabled && !kioskMode) {
+      setAlertModalOpen(true);
+      if (alertConfig.soundEnabled) {
+        const hasCritical = newAlerts.some((a) => a.severity === 'critical');
+        playAlertTone(hasCritical ? 'critical' : 'warning');
+      }
+    }
+  }, [activeRealtimeAlerts, allCurrentAlertKeys, alertConfig.enabled, alertConfig.soundEnabled, kioskMode, visibleSourceNodes.length]);
+
+  const handleAcknowledgeAlert = useCallback(
+    (key) => {
+      setAckedAlertKeys((prev) => (prev.includes(key) ? prev : [...prev.slice(-199), key]));
+    },
+    [setAckedAlertKeys]
+  );
+
+  const handleAcknowledgeAllAlerts = useCallback(() => {
+    setAckedAlertKeys((prev) => {
+      const merged = new Set([...prev, ...activeRealtimeAlerts.map((a) => a.key)]);
+      return Array.from(merged).slice(-250);
+    });
+    setAlertModalOpen(false);
+  }, [activeRealtimeAlerts, setAckedAlertKeys]);
+
   return (
     <div className="w-screen h-screen flex flex-col bg-[#080c14] select-none overflow-hidden">
+      {/* Global Center Modal for New Real-Time Incidents */}
+      {!kioskMode && alertConfig.enabled && (
+        <RealtimeAlertDrawer
+          isOpen={alertModalOpen}
+          alerts={activeRealtimeAlerts}
+          soundEnabled={alertConfig.soundEnabled}
+          onClose={() => setAlertModalOpen(false)}
+          onToggleSound={() =>
+            setAlertConfig((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
+          }
+          onAcknowledge={handleAcknowledgeAlert}
+          onAcknowledgeAll={handleAcknowledgeAllAlerts}
+          onDisableAlerts={() => {
+            setAlertConfig((prev) => ({ ...prev, enabled: false }));
+            setAlertModalOpen(false);
+          }}
+          onFocusNode={(node) => handleFocusDeviceOnMap(node)}
+          onFocusEdge={(edge) => handleFocusLink(edge)}
+          onOpenLoopTrace={() => setActivePage('loop-trace')}
+        />
+      )}
+
       {/* Top Navigation (hidden in NOC Wall / TV Kiosk Mode) */}
       {!kioskMode && (
       <Navbar
@@ -1521,6 +1693,17 @@ export default function App() {
         onCreateTopology={() => setTopoModalState({ open: true, mode: 'create', topology: null })}
         onManageTopology={(topo) => setTopoModalState({ open: true, mode: 'edit', topology: topo })}
         showCanvasControls={activePage === 'topology'}
+        alertConfig={alertConfig}
+        activeAlertCount={activeRealtimeAlerts.length}
+        onToggleAlertsEnabled={() =>
+          setAlertConfig((prev) => ({ ...prev, enabled: !prev.enabled }))
+        }
+        onToggleAlertSound={() =>
+          setAlertConfig((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
+        }
+        onTestAlertSound={() => playAlertTone('critical')}
+        onOpenAlertModal={() => setAlertModalOpen(true)}
+        onResetAckedAlerts={() => setAckedAlertKeys([])}
       />
       )}
 
@@ -2278,6 +2461,9 @@ export default function App() {
           setSafeRingIds((prev) =>
             prev.includes(ringId) ? prev.filter((id) => id !== ringId) : [...prev, ringId]
           );
+        }}
+        onMarkAllAuditSafe={(ringIds) => {
+          setSafeRingIds((prev) => Array.from(new Set([...prev, ...ringIds])));
         }}
       />
 

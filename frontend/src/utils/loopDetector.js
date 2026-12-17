@@ -296,8 +296,9 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
     }
   }
 
-  // 3. Port-Level Storm Suspects (detects downstream unmanaged switch loops)
+  // 3. Port-Level Storm Suspects vs Physical/CRC Error Anomalies
   const stormSuspects = [];
+  const physicalErrorSuspects = [];
   for (const node of nodes) {
     if (node.type && node.type !== 'deviceNode') continue;
     const devName = node.data?.sysName || node.data?.hostname || node.id;
@@ -325,7 +326,8 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
       const isPpsFlood = utilPct <= 120 && ppsSpike && totalPps >= 25000 && totalPps <= 50000000;
       const isErrorBurst = errRate >= 15;
 
-      if (isHighUtilStorm || isTinyPktFlood || isPpsFlood || isErrorBurst) {
+      const isStormCandidate = isHighUtilStorm || isTinyPktFlood || isPpsFlood;
+      if (isStormCandidate) {
         const confidence = computeConfidence({
           hasSpike: spike || ppsSpike || isTinyPktFlood,
           totalErr: errRate,
@@ -356,6 +358,23 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
             : spike
             ? `Lonjakan trafik mendadak ke ${utilPct.toFixed(1)}% (baseline ~${p.baselineUtilPct ?? 0}%)`
             : `Lonjakan trafik simetris RX & TX tinggi (${utilPct.toFixed(1)}%) — indikasi broadcast/L2 loop`,
+        });
+      } else if (isErrorBurst) {
+        const ppsLabel = totalPps >= 1000 ? `${Math.round(totalPps / 1000)}k pps` : `${totalPps} pps`;
+        physicalErrorSuspects.push({
+          id: `err-${node.id}-${p.port_id}`,
+          node,
+          nodeId: node.id,
+          devName,
+          portName: p.ifName || p.ifDescr || 'port',
+          utilPct: Number(utilPct.toFixed(1)),
+          errRate: Number(errRate.toFixed(1)),
+          avgPktBytes,
+          totalPps,
+          suggestedMitigation: `Cek patchcord FO, modul SFP+, RX/TX dBm, atau L2MTU pada ${devName}:${p.ifName || 'port'} (tidak perlu mematikan port jika trafik normal)`,
+          reason: `Packet / CRC error aktif (${errRate.toFixed(1)}/s) dengan paket normal (${utilPct.toFixed(1)}%${
+            totalPps > 0 ? `, ${ppsLabel}` : ''
+          }${avgPktBytes != null ? `, ~${avgPktBytes} B/pkt` : ''}) — indikasi masalah fisik/optik, bukan loop`,
         });
       }
       if (utilPct >= 85 && utilPct <= 120) {
@@ -393,7 +412,9 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
   return {
     rings,
     stormSuspects,
+    physicalErrorSuspects,
     suspectLoopCount: rings.filter((r) => r.type === 'suspect_loop').length + stormSuspects.length,
+    physicalErrorCount: physicalErrorSuspects.length,
     auditL2Count: rings.filter((r) => r.type === 'audit_l2').length,
     redundantRingCount: rings.filter((r) => r.type !== 'suspect_loop').length,
   };
