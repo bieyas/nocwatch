@@ -51,6 +51,7 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
     roleSource = 'auto',
     onUpdateNodeRole,
     bgpPeers = [],
+    hardwareHealth = null,
     ports = [],
     connectedPortIds = [],
     selectedVlan = null,
@@ -444,6 +445,36 @@ export const DeviceNode = memo(({ id, data, isConnectable, selected }) => {
             {opticalPortsCount > 0 && (
               <span className="text-[10px] text-amber-300 bg-amber-500/20 px-1.5 py-0.2 rounded border border-amber-500/30 flex items-center gap-1 font-mono">
                 <Radio size={10} /> {opticalPortsCount} SFP/FO
+              </span>
+            )}
+            {hardwareHealth?.maxTemp != null && (isExpanded || hardwareHealth.tempStatus !== 'normal') && (
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded border font-mono font-semibold ${
+                  hardwareHealth.tempStatus === 'critical'
+                    ? 'bg-rose-500/25 text-rose-200 border-rose-500/60'
+                    : hardwareHealth.tempStatus === 'warning'
+                    ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
+                    : 'bg-slate-800/80 text-slate-300 border-slate-700'
+                }`}
+                title={`${hardwareHealth.tempDescr || 'Suhu'}: ${hardwareHealth.maxTemp}°C${
+                  hardwareHealth.tempLimit ? ` (batas ${hardwareHealth.tempLimit}°C)` : ''
+                }`}
+              >
+                {hardwareHealth.maxTemp}°C
+              </span>
+            )}
+            {hardwareHealth?.psuVoltage != null && (isExpanded || hardwareHealth.voltageStatus !== 'normal') && (
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded border font-mono font-semibold ${
+                  hardwareHealth.voltageStatus === 'critical'
+                    ? 'bg-rose-500/25 text-rose-200 border-rose-500/60'
+                    : hardwareHealth.voltageStatus === 'warning'
+                    ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
+                    : 'bg-slate-800/80 text-emerald-300 border-slate-700'
+                }`}
+                title={`${hardwareHealth.voltageDescr || 'Tegangan'}: ${hardwareHealth.psuVoltage}V`}
+              >
+                {hardwareHealth.psuVoltage}V
               </span>
             )}
             <span className="text-slate-400 text-[10px] shrink-0 font-mono">

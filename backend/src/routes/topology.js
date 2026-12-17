@@ -1,5 +1,5 @@
 import express from 'express';
-import { getTopologyData, fetchPortGraphImage, getCachedRoutedPortIds, getLibreConfig } from '../services/librenms.js';
+import { getTopologyData, fetchPortGraphImage, getCachedRoutedPortIds, getLibreConfig, getActiveAlertsBatch } from '../services/librenms.js';
 import { analyzeDeviceDependencies, evaluateLinkHealth } from '../services/linkHealth.js';
 import { getIncidentSummary } from '../services/incidentLog.js';
 import {
@@ -202,6 +202,7 @@ topologyRouter.get('/', async (req, res) => {
           })),
           vlans: dev.vlans || [],
           bgpPeers: dev.bgpPeers || [],
+          hardwareHealth: dev.hardwareHealth || null,
           connectedPortIds
         }
       };
@@ -543,7 +544,8 @@ topologyRouter.get('/telemetry', async (req, res) => {
         status: dev.status === 1 ? 'up' : 'down',
         uptime: dev.uptime || 0,
         lastPolled: dev.last_polled || null,
-        bgpPeers: dev.bgpPeers || []
+        bgpPeers: dev.bgpPeers || [],
+        hardwareHealth: dev.hardwareHealth || null
       };
 
       for (const p of (dev.ports || [])) {
@@ -578,6 +580,37 @@ topologyRouter.get('/telemetry', async (req, res) => {
       success: false,
       error: err.message
     });
+  }
+});
+
+/**
+ * GET /api/topology/alerts
+ * Returns active LibreNMS alerts enriched with device metadata (30s cache)
+ */
+topologyRouter.get('/alerts', async (req, res) => {
+  try {
+    const forceRefresh = req.query.refresh === '1';
+    const [alerts, topoData] = await Promise.all([
+      getActiveAlertsBatch({ forceRefresh }),
+      getTopologyData().catch(() => ({ devices: [] }))
+    ]);
+    const devMap = new Map((topoData.devices || []).map((d) => [d.device_id, d]));
+    const items = alerts.map((a) => {
+      const dev = devMap.get(a.device_id);
+      return {
+        id: a.id,
+        deviceId: a.device_id,
+        devNodeId: `dev-${a.device_id}`,
+        deviceName: dev?.sysName || dev?.hostname || `device-${a.device_id}`,
+        severity: a.severity || 'warning',
+        rule: a.name || a.rule || `Rule #${a.rule_id || '?'}`,
+        state: a.state,
+        timestamp: a.timestamp || null
+      };
+    });
+    res.json({ success: true, count: items.length, alerts: items });
+  } catch (err) {
+    res.status(502).json({ success: false, error: err.message });
   }
 });
 

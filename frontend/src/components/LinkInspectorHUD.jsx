@@ -496,7 +496,7 @@ export const LinkInspectorHUD = ({
                   <Radio size={13} className="text-amber-400 shrink-0" />
                   <span>Optik SFP</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap justify-end">
                   {opticalData.txPower != null && (
                     <span>
                       TX <strong className="text-cyan-300">{opticalData.txPower} dBm</strong>
@@ -513,6 +513,17 @@ export const LinkInspectorHUD = ({
                       }`}
                     >
                       RX {opticalData.rxPower} dBm
+                    </span>
+                  )}
+                  {opticalData.temperature != null && (
+                    <span className="text-slate-300">{opticalData.temperature}°C</span>
+                  )}
+                  {opticalData.voltage != null && (
+                    <span className="text-slate-400">{opticalData.voltage}V</span>
+                  )}
+                  {opticalData.rxLoss && (
+                    <span className="px-1.5 py-0.2 rounded bg-rose-950 text-rose-300 border border-rose-700 font-bold">
+                      LOS
                     </span>
                   )}
                 </div>

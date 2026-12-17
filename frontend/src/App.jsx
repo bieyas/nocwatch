@@ -422,6 +422,7 @@ export default function App() {
             uptime: devStat?.uptime ?? n.data.uptime,
             lastPolled: devStat?.lastPolled ?? n.data.lastPolled,
             bgpPeers: devStat?.bgpPeers ?? n.data.bgpPeers,
+            hardwareHealth: devStat?.hardwareHealth !== undefined ? devStat.hardwareHealth : n.data.hardwareHealth,
             ports: updatedPorts
           }
         };
@@ -1561,6 +1562,58 @@ export default function App() {
         nodeTarget: s.node || s.nodeId,
         createdAt: snapshotTs,
       });
+    }
+
+    // 5. Critical Hardware Health (Overheat, PSU Voltage Drop, Optical RX LOS)
+    for (const n of visibleSourceNodes) {
+      if (n.type && n.type !== 'deviceNode') continue;
+      if (n.data?.maintenanceMode) continue;
+      const hw = n.data?.hardwareHealth;
+      if (!hw) continue;
+      const name = n.data?.sysName || n.data?.label || n.id;
+
+      if (hw.tempStatus === 'critical' && hw.maxTemp != null) {
+        list.push({
+          key: `hw-temp:${n.id}`,
+          kind: 'hardware_temp',
+          severity: 'critical',
+          title: `Suhu Kritis: ${name} (${hw.maxTemp}°C)`,
+          detail: hw.tempDescr ? `${hw.tempDescr} melewati batas kritis` : 'Suhu perangkat melewati ambang batas kritis',
+          nodeTarget: n,
+          createdAt: snapshotTs,
+        });
+      }
+
+      if (hw.voltageStatus === 'critical' && hw.psuVoltage != null) {
+        list.push({
+          key: `hw-volt:${n.id}`,
+          kind: 'hardware_voltage',
+          severity: 'critical',
+          title: `Tegangan PSU Kritis: ${name} (${hw.psuVoltage}V)`,
+          detail: 'Tegangan PSU/board di luar batas normal — segera periksa daya POP',
+          nodeTarget: n,
+          createdAt: snapshotTs,
+        });
+      }
+
+      if ((hw.rxLossCount || 0) > 0) {
+        const lostPorts = (n.data?.ports || [])
+          .filter((p) => p.optical?.rxLoss)
+          .map((p) => p.ifName)
+          .slice(0, 4);
+        list.push({
+          key: `hw-rxlos:${n.id}`,
+          kind: 'optical_rxlos',
+          severity: 'critical',
+          title: `Optical RX LOS: ${name}`,
+          detail:
+            lostPorts.length > 0
+              ? `Sinyal optik hilang (LOS) pada ${lostPorts.join(', ')}`
+              : `${hw.rxLossCount} port SFP mengalami Optical RX Loss`,
+          nodeTarget: n,
+          createdAt: snapshotTs,
+        });
+      }
     }
 
     const allKeys = new Set(list.map((a) => a.key));

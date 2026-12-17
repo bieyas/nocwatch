@@ -278,12 +278,77 @@ export async function getAllLinksBatch() {
 }
 
 /**
- * Batch fetch ALL dBm optical sensors in 1 HTTP request
+ * Batch fetch ALL sensors (dBm, temperature, voltage, fanspeed, power, state) in 1 HTTP request
+ */
+export async function getAllSensorsBatch() {
+  const data = await apiGet('/resources/sensors', 20000);
+  return (data && Array.isArray(data.sensors)) ? data.sensors : [];
+}
+
+/**
+ * Backward-compatible helper for dBm sensors
  */
 export async function getAllDbmSensorsBatch() {
-  const data = await apiGet('/resources/sensors?sensor_class=dbm');
-  const sensors = (data && data.sensors) ? data.sensors : [];
-  return sensors.filter(s => s.sensor_class === 'dbm');
+  const all = await getAllSensorsBatch();
+  return all.filter(s => s.sensor_class === 'dbm');
+}
+
+let alertsCache = null;
+let alertsCacheTs = 0;
+const ALERTS_TTL_MS = 30000;
+
+/**
+ * Fetch active LibreNMS alerts (/api/v0/alerts?state=1) with 30s cache
+ */
+export async function getActiveAlertsBatch({ forceRefresh = false } = {}) {
+  if (!forceRefresh && alertsCache && Date.now() - alertsCacheTs < ALERTS_TTL_MS) {
+    return alertsCache;
+  }
+  const data = await apiGet('/alerts?state=1', 12000).catch(() => null);
+  const rows = Array.isArray(data?.alerts) ? data.alerts : [];
+  alertsCache = rows;
+  alertsCacheTs = Date.now();
+  return rows;
+}
+
+/**
+ * Evaluate a LibreNMS sensor row against vendor-provided thresholds.
+ */
+function evaluateSensorStatus(s) {
+  const cur = s.sensor_current != null ? Number(s.sensor_current) : null;
+  if (cur == null || Number.isNaN(cur)) return 'normal';
+
+  const cls = String(s.sensor_class || '').toLowerCase();
+  const hi = s.sensor_limit != null ? Number(s.sensor_limit) : null;
+  const hiWarn = s.sensor_limit_warn != null ? Number(s.sensor_limit_warn) : null;
+  const lo = s.sensor_limit_low != null ? Number(s.sensor_limit_low) : null;
+  const loWarn = s.sensor_limit_low_warn != null ? Number(s.sensor_limit_low_warn) : null;
+
+  if (cls === 'state') {
+    if (/rxloss/i.test(String(s.sensor_type || s.sensor_descr || '')) && cur >= 1) {
+      return 'critical';
+    }
+    return 'normal';
+  }
+
+  if (cls === 'fanspeed') {
+    // Some Mikrotik CRS switches report fan1-speed=0 when idle/passive; only alert if sensor_alert=1 and lo>0 and hi>0
+    if (hi != null && hi > 0 && cur > hi) return 'warning';
+    if (lo != null && lo > 0 && cur > 0 && cur < lo) return 'warning';
+    return 'normal';
+  }
+
+  if (hi != null && hi > 0 && cur >= hi) return 'critical';
+  if (lo != null && lo > 0 && cur <= lo) return 'critical';
+  if (hiWarn != null && hiWarn > 0 && cur >= hiWarn) return 'warning';
+  if (loWarn != null && loWarn > 0 && cur <= loWarn) return 'warning';
+
+  if (cls === 'temperature') {
+    if (cur >= 75) return 'critical';
+    if (cur >= 65) return 'warning';
+  }
+
+  return 'normal';
 }
 
 /**
@@ -773,18 +838,18 @@ async function fetchAndAssembleTopology() {
   const start = Date.now();
 
   // 5 Batch Requests instead of 350+ N+1 requests!
-  const [rawDevices, allPorts, allLinks, allDbmSensors, allBgpPeers] = await Promise.all([
+  const [rawDevices, allPorts, allLinks, allSensors, allBgpPeers] = await Promise.all([
     getDevices(),
     getAllPortsBatch(),
     getAllLinksBatch(),
-    getAllDbmSensorsBatch().catch(() => []),
+    getAllSensorsBatch().catch(() => []),
     getAllBgpPeersBatch().catch(() => [])
   ]);
 
   // Kick off non-blocking background transceiver metadata refresh (15m TTL)
   refreshTransceiverCacheInBackground(rawDevices);
 
-  // Index ports, links, and dBm sensors by device_id
+  // Index ports, links, and all sensors by device_id
   const portsByDev = new Map();
   for (const port of allPorts) {
     if (!portsByDev.has(port.device_id)) portsByDev.set(port.device_id, []);
@@ -798,7 +863,7 @@ async function fetchAndAssembleTopology() {
   }
 
   const sensorsByDev = new Map();
-  for (const sensor of allDbmSensors) {
+  for (const sensor of allSensors) {
     if (!sensorsByDev.has(sensor.device_id)) sensorsByDev.set(sensor.device_id, []);
     sensorsByDev.get(sensor.device_id).push(sensor);
   }
@@ -836,40 +901,122 @@ async function fetchAndAssembleTopology() {
           rxPower: null,
           prevTxPower: null,
           prevRxPower: null,
+          temperature: null,
+          voltage: null,
+          rxLoss: false,
           lastupdate: null
         });
       }
       return map.get(key);
     };
 
+    const boardTemps = [];
+    const boardVolts = [];
+    const fanAlerts = [];
+    const rxLossPorts = [];
+    let powerWatts = null;
+
     for (const s of devSensors) {
       if (s.sensor_current == null) continue;
+      const cls = String(s.sensor_class || '').toLowerCase();
       const descr = (s.sensor_descr || '').trim();
       const lowerDescr = descr.toLowerCase();
       const lowerIndex = (s.sensor_index || '').toLowerCase();
-      const isTx = /\btx\b|tx[-_\s]?power|opticaltxpower/i.test(lowerDescr) || /opticaltxpower|txpower/i.test(lowerIndex);
-      const isRx = /\brx\b|rx[-_\s]?power|opticalrxpower/i.test(lowerDescr) || /opticalrxpower|rxpower/i.test(lowerIndex);
-
       const currentVal = Number(s.sensor_current);
       const prevVal = s.sensor_prev != null ? Number(s.sensor_prev) : null;
-      const portNameKey = descr.replace(/\s+(tx|rx|tx-power|rx-power)$/i, '').trim().toLowerCase();
+      const status = evaluateSensorStatus(s);
       const ifIdxKey = s.entPhysicalIndex != null ? String(s.entPhysicalIndex) : null;
 
-      const applyVals = (entry) => {
-        if (isTx) {
-          entry.txPower = currentVal;
-          entry.prevTxPower = prevVal;
+      if (cls === 'dbm') {
+        const isTx = /\btx\b|tx[-_\s]?power|opticaltxpower/i.test(lowerDescr) || /opticaltxpower|txpower/i.test(lowerIndex);
+        const isRx = /\brx\b|rx[-_\s]?power|opticalrxpower/i.test(lowerDescr) || /opticalrxpower|rxpower/i.test(lowerIndex);
+        const portNameKey = descr.replace(/\s+(tx|rx|tx-power|rx-power)$/i, '').trim().toLowerCase();
+        const applyVals = (entry) => {
+          if (isTx) {
+            entry.txPower = currentVal;
+            entry.prevTxPower = prevVal;
+          }
+          if (isRx) {
+            entry.rxPower = currentVal;
+            entry.prevRxPower = prevVal;
+          }
+          if (s.lastupdate) entry.lastupdate = s.lastupdate;
+        };
+        if (ifIdxKey) applyVals(getOrCreateOpt(opticalByIfIndex, ifIdxKey));
+        if (portNameKey) applyVals(getOrCreateOpt(opticalByName, portNameKey));
+      } else if (cls === 'temperature') {
+        const isBoardTemp = /cpu|board|processor|system|ambient|chassis/i.test(lowerDescr);
+        if (isBoardTemp || !ifIdxKey) {
+          boardTemps.push({
+            descr,
+            value: currentVal,
+            limit: s.sensor_limit != null ? Number(s.sensor_limit) : null,
+            status
+          });
+        } else {
+          const portKey = descr.replace(/\s+(temp|temperature)$/i, '').trim().toLowerCase();
+          if (ifIdxKey) getOrCreateOpt(opticalByIfIndex, ifIdxKey).temperature = currentVal;
+          if (portKey) getOrCreateOpt(opticalByName, portKey).temperature = currentVal;
         }
-        if (isRx) {
-          entry.rxPower = currentVal;
-          entry.prevRxPower = prevVal;
+      } else if (cls === 'voltage') {
+        const isSfpVcc = (ifIdxKey && currentVal > 0 && currentVal < 5.5) || /sfp|qsfp|optical|vcc/i.test(lowerDescr);
+        if (isSfpVcc) {
+          const portKey = descr.replace(/\s+(volt|voltage|vcc)$/i, '').trim().toLowerCase();
+          if (ifIdxKey) getOrCreateOpt(opticalByIfIndex, ifIdxKey).voltage = currentVal;
+          if (portKey) getOrCreateOpt(opticalByName, portKey).voltage = currentVal;
+        } else {
+          boardVolts.push({
+            descr,
+            value: currentVal,
+            low: s.sensor_limit_low != null ? Number(s.sensor_limit_low) : null,
+            high: s.sensor_limit != null ? Number(s.sensor_limit) : null,
+            status
+          });
         }
-        if (s.lastupdate) entry.lastupdate = s.lastupdate;
-      };
-
-      if (ifIdxKey) applyVals(getOrCreateOpt(opticalByIfIndex, ifIdxKey));
-      if (portNameKey) applyVals(getOrCreateOpt(opticalByName, portNameKey));
+      } else if (cls === 'power' && /power-consumption|total|psu/i.test(lowerDescr)) {
+        powerWatts = currentVal;
+      } else if (cls === 'fanspeed' && status !== 'normal') {
+        fanAlerts.push({ descr, value: currentVal, status });
+      } else if (cls === 'state' && /rxloss/i.test(String(s.sensor_type || lowerDescr))) {
+        const isLoss = currentVal >= 1;
+        const portKey = descr.replace(/\s+rx(\s+loss)?$/i, '').trim().toLowerCase();
+        if (ifIdxKey) getOrCreateOpt(opticalByIfIndex, ifIdxKey).rxLoss = isLoss;
+        if (portKey) getOrCreateOpt(opticalByName, portKey).rxLoss = isLoss;
+        if (isLoss) rxLossPorts.push(portKey || descr);
+      }
     }
+
+    const rankTier = { normal: 0, warning: 1, critical: 2 };
+    const topTemp = [...boardTemps].sort((a, b) => b.value - a.value)[0] || null;
+    const worstTemp = [...boardTemps].sort((a, b) => rankTier[b.status] - rankTier[a.status] || b.value - a.value)[0] || null;
+    const worstVolt = [...boardVolts].sort((a, b) => rankTier[b.status] - rankTier[a.status] || a.value - b.value)[0] || null;
+    const psuVolt = boardVolts.find((v) => /psu1/i.test(v.descr)) || boardVolts[0] || null;
+
+    let hardwareHealthTier = 'normal';
+    for (const st of [worstTemp?.status, worstVolt?.status, ...fanAlerts.map((f) => f.status), rxLossPorts.length > 0 ? 'critical' : 'normal']) {
+      if (st && (rankTier[st] ?? 0) > rankTier[hardwareHealthTier]) {
+        hardwareHealthTier = st;
+      }
+    }
+
+    const hardwareHealth =
+      boardTemps.length > 0 || boardVolts.length > 0 || powerWatts != null || fanAlerts.length > 0 || rxLossPorts.length > 0
+        ? {
+            healthTier: hardwareHealthTier,
+            maxTemp: topTemp ? Number(topTemp.value.toFixed(1)) : null,
+            tempLimit: topTemp?.limit ?? null,
+            tempStatus: worstTemp?.status || 'normal',
+            tempDescr: topTemp?.descr || '',
+            psuVoltage: psuVolt ? Number(psuVolt.value.toFixed(2)) : null,
+            voltageStatus: worstVolt?.status || 'normal',
+            voltageDescr: worstVolt?.descr || '',
+            powerWatts: powerWatts != null ? Number(powerWatts.toFixed(1)) : null,
+            fanAlerts,
+            rxLossPorts,
+            tempCount: boardTemps.length,
+            voltageCount: boardVolts.length
+          }
+        : null;
 
     const deviceVlanSet = new Set();
 
@@ -900,8 +1047,11 @@ async function fetchAndAssembleTopology() {
       if (sensorOpt || hwMeta) {
         const txPower = sensorOpt?.txPower ?? null;
         const rxPower = sensorOpt?.rxPower ?? null;
+        const rxLoss = Boolean(sensorOpt?.rxLoss);
         let opticalStatus = 'good';
-        if (rxPower != null && rxPower !== 0) {
+        if (rxLoss) {
+          opticalStatus = 'critical';
+        } else if (rxPower != null && rxPower !== 0) {
           if (rxPower < -24) opticalStatus = 'critical';
           else if (rxPower < -20) opticalStatus = 'warning';
         }
@@ -915,6 +1065,9 @@ async function fetchAndAssembleTopology() {
           rxPower,
           prevTxPower: sensorOpt?.prevTxPower ?? null,
           prevRxPower: sensorOpt?.prevRxPower ?? null,
+          temperature: sensorOpt?.temperature != null ? Number(sensorOpt.temperature.toFixed(1)) : null,
+          voltage: sensorOpt?.voltage != null ? Number(sensorOpt.voltage.toFixed(2)) : null,
+          rxLoss,
           lastupdate: sensorOpt?.lastupdate || null,
           opticalStatus
         };
@@ -928,6 +1081,7 @@ async function fetchAndAssembleTopology() {
       ports: enrichedPorts,
       links,
       bgpPeers,
+      hardwareHealth,
       vlans: Array.from(deviceVlanSet)
     };
   });
