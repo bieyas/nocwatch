@@ -312,16 +312,28 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
       const utilPct = (maxBps / p.ifSpeed) * 100;
       const errRate = Number(p.ifInErrors_rate || 0) + Number(p.ifOutErrors_rate || 0);
       const spike = Boolean(p.suddenSpike);
+      const ppsSpike = Boolean(p.ppsSpike);
+      const totalPps = Number(p.totalPps || 0);
+      const avgPktBytes = p.avgPktBytes != null ? Number(p.avgPktBytes) : null;
       const flap = Number(p.flapCount || 0);
 
-      if ((utilPct >= 85 && (errRate > 0 || spike || flap >= 3 || (inBps / p.ifSpeed >= 0.7 && outBps / p.ifSpeed >= 0.7)))) {
+      const isHighUtilStorm =
+        utilPct >= 85 &&
+        utilPct <= 120 &&
+        (errRate > 0 || spike || flap >= 3 || (inBps / p.ifSpeed >= 0.7 && outBps / p.ifSpeed >= 0.7));
+      const isTinyPktFlood = utilPct <= 120 && totalPps >= 25000 && totalPps <= 50000000 && avgPktBytes != null && avgPktBytes >= 20 && avgPktBytes <= 180;
+      const isPpsFlood = utilPct <= 120 && ppsSpike && totalPps >= 25000 && totalPps <= 50000000;
+      const isErrorBurst = errRate >= 15;
+
+      if (isHighUtilStorm || isTinyPktFlood || isPpsFlood || isErrorBurst) {
         const confidence = computeConfidence({
-          hasSpike: spike,
+          hasSpike: spike || ppsSpike || isTinyPktFlood,
           totalErr: errRate,
           totalFlaps: flap,
-          highUtilCount: 1,
+          highUtilCount: utilPct >= 75 ? 1 : 0,
           sharedVlansCount: 0,
         });
+        const ppsLabel = totalPps >= 1000 ? `${Math.round(totalPps / 1000)}k pps` : `${totalPps} pps`;
         stormSuspects.push({
           id: `${node.id}-${p.port_id}`,
           node,
@@ -331,17 +343,22 @@ export function detectRingsAndLoops({ nodes = [], edges = [], safeRingIds = [] }
           utilPct: Number(utilPct.toFixed(1)),
           confidence,
           suggestedMitigation: `Matikan sementara / cek kabel hilir pada ${devName}:${p.ifName || 'port'} (util ${utilPct.toFixed(1)}%${
+            totalPps > 0 ? `, ${ppsLabel}` : ''
+          }${avgPktBytes != null ? `, ~${avgPktBytes} B/pkt` : ''}${
             spike && p.baselineUtilPct != null ? `, spike dari ~${p.baselineUtilPct}%` : ''
           }${errRate > 0 ? `, error ${errRate.toFixed(1)}/s` : ''})`,
-          reason:
-            errRate > 0
-              ? `Utilisasi ${utilPct.toFixed(1)}% disertai packet error (${errRate.toFixed(1)}/s)`
-              : spike
-              ? `Lonjakan trafik mendadak ke ${utilPct.toFixed(1)}% (baseline ~${p.baselineUtilPct ?? 0}%)`
-              : `Lonjakan trafik simetris RX & TX tinggi (${utilPct.toFixed(1)}%) — indikasi broadcast/L2 loop`,
+          reason: isTinyPktFlood
+            ? `Indikasi broadcast/loop paket kecil (${ppsLabel}, rata-rata ~${avgPktBytes} B/pkt, util ${utilPct.toFixed(1)}%)`
+            : isPpsFlood
+            ? `Lonjakan paket mendadak (${ppsLabel}, util ${utilPct.toFixed(1)}%)`
+            : errRate > 0
+            ? `Utilisasi ${utilPct.toFixed(1)}% disertai packet error (${errRate.toFixed(1)}/s)`
+            : spike
+            ? `Lonjakan trafik mendadak ke ${utilPct.toFixed(1)}% (baseline ~${p.baselineUtilPct ?? 0}%)`
+            : `Lonjakan trafik simetris RX & TX tinggi (${utilPct.toFixed(1)}%) — indikasi broadcast/L2 loop`,
         });
       }
-      if (utilPct >= 85) {
+      if (utilPct >= 85 && utilPct <= 120) {
         hotPorts.push({ p, utilPct });
       }
     }
