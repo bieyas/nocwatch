@@ -75,6 +75,9 @@ export const OpticalPage = ({
           wavelength: opt.wavelength || 0,
           txPower: opt.txPower != null ? Number(opt.txPower) : null,
           rxPower: opt.rxPower != null ? Number(opt.rxPower) : null,
+          temperature: opt.temperature != null ? Number(opt.temperature) : null,
+          voltage: opt.voltage != null ? Number(opt.voltage) : null,
+          rxLoss: Boolean(opt.rxLoss),
           cls,
         });
       }
@@ -224,6 +227,7 @@ export const OpticalPage = ({
                 <th className="px-4 py-3">Transceiver</th>
                 <th className="px-4 py-3">TX Power</th>
                 <th className="px-4 py-3">RX Power</th>
+                <th className="px-4 py-3">Suhu / Vcc</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Aksi</th>
               </tr>
@@ -231,7 +235,7 @@ export const OpticalPage = ({
             <tbody className="divide-y divide-slate-800/70">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
                     Tidak ada port SFP yang sesuai filter saat ini.
                   </td>
                 </tr>
@@ -260,6 +264,17 @@ export const OpticalPage = ({
                       <span className={row.cls.key === 'normal' ? 'text-emerald-300' : 'text-orange-300'}>
                         {row.rxPower != null ? `${row.rxPower} dBm` : '-'}
                       </span>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-300">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{row.temperature != null ? `${row.temperature}°C` : '-'}</span>
+                        {row.voltage != null && <span className="text-slate-500">• {row.voltage}V</span>}
+                        {row.rxLoss && (
+                          <span className="px-1.5 py-0.2 rounded bg-rose-950 border border-rose-700 text-rose-300 text-[9px] font-bold">
+                            RX LOS
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5">
                       <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${row.cls.badgeClass}`}>

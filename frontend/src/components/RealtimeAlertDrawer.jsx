@@ -7,10 +7,13 @@ import {
   Crosshair,
   Radar,
   ServerCrash,
+  Thermometer,
+  Unplug,
   Volume2,
   VolumeX,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 
 function formatAlertTime(ts) {
@@ -108,6 +111,12 @@ export const RealtimeAlertDrawer = ({
                         <ServerCrash size={15} />
                       ) : a.kind === 'link_down' ? (
                         <WifiOff size={15} />
+                      ) : a.kind === 'hardware_temp' ? (
+                        <Thermometer size={15} />
+                      ) : a.kind === 'hardware_voltage' ? (
+                        <Zap size={15} />
+                      ) : a.kind === 'optical_rxlos' ? (
+                        <Unplug size={15} />
                       ) : (
                         <AlertTriangle size={15} />
                       )}

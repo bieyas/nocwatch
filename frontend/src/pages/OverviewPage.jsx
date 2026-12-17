@@ -1,15 +1,19 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  BellRing,
   Cpu,
   Gauge,
+  HardDrive,
   MapPin,
   Network,
   Radio,
   ServerCrash,
+  Thermometer,
   Wrench,
+  Zap,
 } from 'lucide-react';
 
 function formatBps(bps = 0) {
@@ -27,6 +31,23 @@ export const OverviewPage = ({
   onFocusDeviceOnTopology,
   onSelectEdgeOnTopology,
 }) => {
+  const [libreAlerts, setLibreAlerts] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/topology/alerts')
+      .then((r) => r.json())
+      .then((json) => {
+        if (active && Array.isArray(json?.alerts)) {
+          setLibreAlerts(json.alerts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const summary = useMemo(() => {
     const deviceNodes = nodes.filter((n) => !n.type || n.type === 'deviceNode');
     const upDevices = deviceNodes.filter((n) => n.data?.status === 'up');
@@ -82,6 +103,55 @@ export const OverviewPage = ({
     const offlineEdges = edges.filter((e) => e.data?.healthStatus === 'offline').length;
     const topPeakLink = trafficLinks[0] || null;
 
+    const hwDevices = deviceNodes
+      .filter((n) => n.data?.hardwareHealth && n.data.hardwareHealth.maxTemp != null)
+      .map((n) => ({
+        node: n,
+        name: n.data?.label || n.data?.hostname || n.id,
+        hw: n.data.hardwareHealth,
+      }))
+      .sort((a, b) => Number(b.hw.maxTemp) - Number(a.hw.maxTemp));
+
+    const tempAlerts = deviceNodes.filter(
+      (n) => n.data?.hardwareHealth?.tempStatus && n.data.hardwareHealth.tempStatus !== 'normal'
+    );
+    const voltageAlerts = deviceNodes.filter(
+      (n) => n.data?.hardwareHealth?.voltageStatus && n.data.hardwareHealth.voltageStatus !== 'normal'
+    );
+    const rxLossDevices = deviceNodes.filter((n) => (n.data?.hardwareHealth?.rxLossCount || 0) > 0);
+    const hardwareAlertCount = tempAlerts.length + voltageAlerts.length + rxLossDevices.length;
+
+    // RouterOS version & hardware model inventory
+    const rosMap = new Map();
+    const hwModelMap = new Map();
+    let mikrotikCount = 0;
+
+    for (const n of deviceNodes) {
+      if (n.data?.isPingProbe || n.data?.os === 'ping') continue;
+      const devName = n.data?.sysName || n.data?.label || n.id;
+      const isRos = n.data?.os === 'routeros' || n.data?.isMikrotik;
+      if (isRos) {
+        mikrotikCount += 1;
+        const ver = (n.data?.version || '').trim() || 'Tidak Terdeteksi';
+        if (!rosMap.has(ver)) rosMap.set(ver, { version: ver, count: 0, sampleNodes: [] });
+        const entry = rosMap.get(ver);
+        entry.count += 1;
+        if (entry.sampleNodes.length < 4) entry.sampleNodes.push({ id: n.id, name: devName, node: n });
+      }
+
+      const model = (n.data?.hardware || '').trim();
+      if (model) {
+        const osTag = n.data?.os || 'unknown';
+        const key = `${model}::${osTag}`;
+        if (!hwModelMap.has(key)) hwModelMap.set(key, { model, os: osTag, count: 0 });
+        hwModelMap.get(key).count += 1;
+      }
+    }
+
+    const routerOsVersions = Array.from(rosMap.values()).sort((a, b) => b.count - a.count);
+    const dominantRosVersion = routerOsVersions.find((v) => v.version !== 'Tidak Terdeteksi')?.version || '';
+    const hardwareModels = Array.from(hwModelMap.values()).sort((a, b) => b.count - a.count).slice(0, 8);
+
     return {
       totalDevices: deviceNodes.length,
       upCount: upDevices.length,
@@ -98,6 +168,15 @@ export const OverviewPage = ({
       popList: Array.from(popMap.values()),
       maintenanceNodes,
       maintenanceEdges,
+      hottestDevices: hwDevices.slice(0, 6),
+      tempAlerts,
+      voltageAlerts,
+      rxLossDevices,
+      hardwareAlertCount,
+      mikrotikCount,
+      routerOsVersions,
+      dominantRosVersion,
+      hardwareModels,
     };
   }, [nodes, edges]);
 
@@ -295,6 +374,219 @@ export const OverviewPage = ({
                     {item.util.toFixed(1)}%
                   </span>
                 </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Hardware, Power Health & LibreNMS Active Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+              <Thermometer size={14} />
+              <span>Kesehatan Hardware &amp; Daya POP</span>
+            </h2>
+            <span className="text-[11px] font-mono text-slate-400">
+              {summary.hardwareAlertCount > 0
+                ? `${summary.hardwareAlertCount} peringatan`
+                : 'Semua sensor normal'}
+            </span>
+          </div>
+
+          {summary.hottestDevices.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">Belum ada data sensor suhu/tegangan.</p>
+          ) : (
+            <div className="space-y-2">
+              {summary.hottestDevices.map((d) => (
+                <button
+                  key={d.node.id}
+                  type="button"
+                  onClick={() => onFocusDeviceOnTopology?.(d.node)}
+                  className="w-full text-left p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/40 transition flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-100 truncate">{d.name}</div>
+                    <div className="text-[11px] text-slate-400 font-mono">
+                      {d.hw.tempDescr || 'Suhu'}
+                      {d.hw.psuVoltage != null ? ` • PSU ${d.hw.psuVoltage}V` : ''}
+                      {d.hw.powerWatts != null ? ` • ${d.hw.powerWatts}W` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                    {d.hw.psuVoltage != null && d.hw.voltageStatus !== 'normal' && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-700 text-rose-300 text-[10px] font-bold flex items-center gap-0.5">
+                        <Zap size={10} /> {d.hw.psuVoltage}V
+                      </span>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[11px] font-bold ${
+                        d.hw.tempStatus === 'critical'
+                          ? 'bg-rose-950 text-rose-300 border-rose-700'
+                          : d.hw.tempStatus === 'warning'
+                          ? 'bg-amber-950 text-amber-300 border-amber-700'
+                          : 'bg-slate-900 text-cyan-300 border-slate-700'
+                      }`}
+                    >
+                      {d.hw.maxTemp}°C
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+              <BellRing size={14} />
+              <span>LibreNMS Active Alerts ({libreAlerts.length})</span>
+            </h2>
+          </div>
+
+          {libreAlerts.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">Tidak ada alert aktif dari LibreNMS.</p>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {libreAlerts.slice(0, 8).map((a) => {
+                const targetNode = nodes.find((n) => n.id === a.devNodeId);
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => targetNode && onFocusDeviceOnTopology?.(targetNode)}
+                    className="w-full text-left p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-rose-500/40 transition flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-100 truncate">{a.deviceName}</div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {a.rule} {a.timestamp ? `• ${a.timestamp}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border shrink-0 ${
+                        a.severity === 'critical'
+                          ? 'bg-rose-950 text-rose-300 border-rose-700'
+                          : 'bg-amber-950 text-amber-300 border-amber-700'
+                      }`}
+                    >
+                      {a.severity}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* RouterOS Audit & Hardware Inventory */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+              <Cpu size={14} />
+              <span>Audit Versi RouterOS ({summary.mikrotikCount} MikroTik)</span>
+            </h2>
+            {summary.dominantRosVersion && (
+              <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950/60 border border-emerald-700/60 px-2 py-0.5 rounded">
+                Mayoritas: v{summary.dominantRosVersion}
+              </span>
+            )}
+          </div>
+
+          {summary.routerOsVersions.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">Belum ada data versi RouterOS dari LibreNMS.</p>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {summary.routerOsVersions.map((v) => {
+                const isDominant = summary.dominantRosVersion && v.version === summary.dominantRosVersion;
+                const pct = summary.mikrotikCount > 0 ? Math.round((v.count / summary.mikrotikCount) * 100) : 0;
+                return (
+                  <div
+                    key={v.version}
+                    className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono font-bold text-slate-100 truncate">
+                          {v.version === 'Tidak Terdeteksi' ? v.version : `RouterOS ${v.version}`}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                            isDominant
+                              ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                              : v.version === 'Tidak Terdeteksi'
+                              ? 'bg-slate-900 text-slate-400 border-slate-700'
+                              : 'bg-amber-950 text-amber-300 border-amber-700'
+                          }`}
+                        >
+                          {isDominant ? 'Standar' : v.version === 'Tidak Terdeteksi' ? 'N/A' : 'Berbeda'}
+                        </span>
+                      </div>
+                      <span className="font-mono text-slate-300 shrink-0">
+                        {v.count} unit ({pct}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${isDominant ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                        style={{ width: `${Math.max(4, pct)}%` }}
+                      />
+                    </div>
+                    {!isDominant && v.sampleNodes.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {v.sampleNodes.map((sn) => (
+                          <button
+                            key={sn.id}
+                            type="button"
+                            onClick={() => onFocusDeviceOnTopology?.(sn.node)}
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 hover:bg-cyan-950 text-slate-300 hover:text-cyan-300 border border-slate-800 transition"
+                          >
+                            {sn.name}
+                          </button>
+                        ))}
+                        {v.count > v.sampleNodes.length && (
+                          <span className="text-[10px] text-slate-500 self-center">
+                            +{v.count - v.sampleNodes.length} lainnya
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+              <HardDrive size={14} />
+              <span>Inventaris Model Hardware (Top {summary.hardwareModels.length})</span>
+            </h2>
+          </div>
+
+          {summary.hardwareModels.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">Belum ada metadata model hardware.</p>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {summary.hardwareModels.map((hm) => (
+                <div
+                  key={`${hm.model}-${hm.os}`}
+                  className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-100 truncate">{hm.model}</div>
+                    <div className="text-[10px] font-mono text-slate-400 uppercase">{hm.os}</div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/60 text-indigo-200 font-mono text-[11px] font-bold shrink-0">
+                    {hm.count} unit
+                  </span>
+                </div>
               ))}
             </div>
           )}
