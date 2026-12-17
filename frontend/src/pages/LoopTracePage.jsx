@@ -419,14 +419,29 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-mono text-sm font-bold text-amber-300">
                                   {hs.originMac || 'MAC tidak diketahui'}
                                 </span>
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
                                   {hs.count}x loop
                                 </span>
+                                {hs.diagnosisType === 'cross_vlan_leak' && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/20 text-purple-200 border border-purple-500/40">
+                                    Cross-VLAN Leak
+                                  </span>
+                                )}
+                                {hs.diagnosisType === 'qinq_reflection' && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-200 border border-sky-500/40">
+                                    Pantulan QinQ 0x88a8
+                                  </span>
+                                )}
                               </div>
+                              {hs.ownerInfo && (
+                                <div className="text-[11px] text-cyan-300 mt-0.5">
+                                  Pemilik MAC: <span className="font-semibold">{hs.ownerInfo.deviceName}</span> ({hs.ownerInfo.portName})
+                                </div>
+                              )}
                               <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
                                 <Clock size={11} />
                                 Terakhir: {formatTime(hs.lastSeenAt)}
@@ -553,6 +568,32 @@ export const LoopTracePage = ({ nodes = [], onFocusDeviceOnTopology }) => {
 
             {traceResult && (
               <div className="space-y-3">
+                {/* MAC Owner Banner if MAC belongs to a known device port */}
+                {traceResult.owners?.length > 0 && (
+                  <div className="p-3 rounded-2xl bg-cyan-950/40 border border-cyan-500/40 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-cyan-300 font-semibold">Pemilik Asli MAC {traceResult.formattedMac}: </span>
+                      <span className="text-white font-bold">
+                        {traceResult.owners[0].deviceName} : {traceResult.owners[0].portName}
+                      </span>
+                      {traceResult.owners.length > 1 && (
+                        <span className="text-slate-400 ml-1">
+                          (+{traceResult.owners.length - 1} interface VLAN/bridge pada perangkat yang sama)
+                        </span>
+                      )}
+                    </div>
+                    {onFocusDeviceOnTopology && (
+                      <button
+                        type="button"
+                        onClick={() => handleFocusDevice(traceResult.owners[0].deviceId)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-[11px] font-semibold"
+                      >
+                        Fokus Pemilik
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Summary Card */}
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                   <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-3.5">

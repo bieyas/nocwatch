@@ -2257,6 +2257,7 @@ export default function App() {
           setActivePage('topology');
           handleFocusDeviceOnMap(dev);
         }}
+        onOpenLoopTrace={() => setActivePage('loop-trace')}
         onToggleSafeRing={(ringId) => {
           setSafeRingIds((prev) =>
             prev.includes(ringId) ? prev.filter((id) => id !== ringId) : [...prev, ringId]

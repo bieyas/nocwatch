@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Crosshair,
+  Radar,
   RefreshCw,
   Repeat,
   ShieldAlert,
@@ -18,7 +19,28 @@ export const LoopDetectorModal = ({
   onHighlightRing,
   onFocusDevice,
   onToggleSafeRing,
+  onOpenLoopTrace,
 }) => {
+  const [syslogHotspots, setSyslogHotspots] = useState([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetch('/api/syslog/loop-analysis?limit=20')
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled && Array.isArray(json?.hotspots)) {
+          setSyslogHotspots(json.hotspots);
+        }
+      })
+      .catch(() => {
+        // ignore if syslog endpoint unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const {
@@ -84,6 +106,49 @@ export const LoopDetectorModal = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* Confirmed Syslog Loop Events */}
+          {syslogHotspots.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                  <Radar size={14} />
+                  <span>Terbukti Syslog MikroTik ({syslogHotspots.length} MAC)</span>
+                </div>
+                {onOpenLoopTrace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenLoopTrace();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold"
+                  >
+                    Buka Loop &amp; FDB Trace
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {syslogHotspots.slice(0, 4).map((hs, idx) => (
+                  <div
+                    key={hs.originMac || idx}
+                    className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/60 space-y-1.5"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold text-[10px] uppercase">
+                        Keyakinan: PASTI (Syslog)
+                      </span>
+                      <span className="font-mono font-bold text-amber-300">{hs.originMac || '-'}</span>
+                      <span className="text-[11px] text-slate-300">
+                        Pelapor: {hs.reporters?.join(', ')} ({hs.count}x)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-200">{hs.verdict}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Port-level Storm Suspects */}
           {stormSuspects.length > 0 && (
             <div className="space-y-2">

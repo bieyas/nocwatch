@@ -10,6 +10,13 @@ export function formatMacColon(hex = '') {
   return clean.match(/.{1,2}/g).join(':');
 }
 
+function extractVlanNumber(name = '') {
+  const m = String(name).match(/(?:vlan[-_\s]?|[-_])(\d{1,4})$/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= 4094 ? String(n) : null;
+}
+
 /**
  * Build fast lookup indexes from cached LibreNMS topology.
  */
@@ -20,6 +27,8 @@ function buildTopologyLookups(topology) {
   const deviceById = new Map();
   const deviceByKey = new Map();
   const portById = new Map();
+  const macOwnerByHex = new Map();
+  const vlanPeersByVid = new Map();
 
   for (const dev of devices) {
     const devMeta = {
@@ -36,15 +45,38 @@ function buildTopologyLookups(topology) {
     if (dev.sysName) deviceByKey.set(String(dev.sysName).toLowerCase(), devMeta);
 
     for (const p of dev.ports || []) {
+      const portName = p.ifName || p.ifDescr || `port-${p.port_id}`;
       portById.set(p.port_id, {
         portId: p.port_id,
         deviceId: dev.device_id,
-        ifName: p.ifName || p.ifDescr || `port-${p.port_id}`,
+        ifName: portName,
         ifDescr: p.ifDescr || '',
         ifAlias: p.ifAlias || '',
         ifOperStatus: p.ifOperStatus || 'unknown',
         isPhysical: Boolean(p.isPhysical)
       });
+
+      const physHex = String(p.ifPhysAddress || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+      if (physHex.length === 12) {
+        if (!macOwnerByHex.has(physHex)) macOwnerByHex.set(physHex, []);
+        macOwnerByHex.get(physHex).push({
+          deviceId: dev.device_id,
+          deviceName: devMeta.name,
+          portId: p.port_id,
+          portName,
+          isPhysical: Boolean(p.isPhysical)
+        });
+      }
+
+      const vid = p.vlanId != null ? String(p.vlanId) : extractVlanNumber(portName);
+      if (vid) {
+        if (!vlanPeersByVid.has(vid)) vlanPeersByVid.set(vid, []);
+        vlanPeersByVid.get(vid).push({
+          deviceId: dev.device_id,
+          deviceName: devMeta.name,
+          portName
+        });
+      }
     }
   }
 
@@ -71,7 +103,7 @@ function buildTopologyLookups(topology) {
     }
   }
 
-  return { deviceById, deviceByKey, portById, trunkByPortId };
+  return { deviceById, deviceByKey, portById, trunkByPortId, macOwnerByHex, vlanPeersByVid };
 }
 
 /**
@@ -154,12 +186,15 @@ export async function traceMacAddress(macQuery, { forceRefresh = false, limit = 
 
   const lookups = buildTopologyLookups(topology);
   const { matches, summary } = enrichFdbMatches(fdbResult.entries, hexQuery, lookups, limit);
+  const rawOwners = hexQuery.length === 12 ? (lookups.macOwnerByHex.get(hexQuery) || []) : [];
+  const owners = [...rawOwners].sort((a, b) => Number(b.isPhysical) - Number(a.isPhysical));
 
   return {
     query: macQuery,
     normalizedHex: hexQuery,
     formattedMac: hexQuery.length === 12 ? formatMacColon(hexQuery) : hexQuery,
     fdbCache: fdbResult.cacheMeta,
+    owners,
     summary,
     matches
   };
@@ -196,6 +231,10 @@ export async function analyzeLoopReflectors({ limit = 50, forceRefresh = false }
     const reporter = resolveReporter(ev, lookups.deviceByKey);
     const originMac = ev.parsed?.originMac || null;
     const hex = originMac ? originMac.replace(/[^0-9a-fA-F]/g, '').toLowerCase() : '';
+    const rxIf = ev.parsed?.rxInterface || null;
+    const originIf = ev.parsed?.originInterface || null;
+    const ethertype = ev.parsed?.ethertype || null;
+    const evTime = ev.timestamp || ev.receivedAt || new Date().toISOString();
 
     let trace = null;
     if (hex.length === 12) {
@@ -205,21 +244,63 @@ export async function analyzeLoopReflectors({ limit = 50, forceRefresh = false }
       trace = macTraceCache.get(hex);
     }
 
+    const rawOwners = hex.length === 12 ? (lookups.macOwnerByHex.get(hex) || []) : [];
+    const owners = [...rawOwners].sort((a, b) => Number(b.isPhysical) - Number(a.isPhysical));
+    const primaryOwner = owners.find((o) => o.deviceId === reporter.deviceId) || owners[0] || null;
+    const isSelfOrigin = Boolean(primaryOwner && reporter.deviceId && primaryOwner.deviceId === reporter.deviceId);
+    const isCrossVlan = Boolean(rxIf && originIf && rxIf.toLowerCase() !== originIf.toLowerCase());
+    const isQinQ = Boolean(ethertype && ethertype.toLowerCase() === '0x88a8');
+
+    const rxVid = rxIf ? extractVlanNumber(rxIf) : null;
+    const originVid = originIf ? extractVlanNumber(originIf) : null;
+    const involvedPeers = [];
+    for (const vid of [originVid, rxVid].filter(Boolean)) {
+      for (const peer of lookups.vlanPeersByVid.get(vid) || []) {
+        if (peer.deviceId !== reporter.deviceId) {
+          involvedPeers.push({ vid, ...peer });
+        }
+      }
+    }
+
     const likelyOrigin = trace?.summary?.likelyOrigin || null;
+    let diagnosisType = 'unknown';
     let verdict = 'MAC asal tidak tercantum di pesan syslog.';
-    if (originMac) {
-      if (!trace || trace.summary.totalMatches === 0) {
+
+    if (isCrossVlan) {
+      diagnosisType = 'cross_vlan_leak';
+      const peerText = involvedPeers.length
+        ? ` Perangkat terkait: ${involvedPeers.slice(0, 4).map((p) => `${p.deviceName} (VLAN ${p.vid})`).join(', ')}.`
+        : '';
+      verdict = `Cross-VLAN Leak di ${reporter.deviceName}: paket keluar dari ${originIf} lalu masuk kembali via ${rxIf} (cek bridge/horizon atau kebocoran VLAN di switch hilir).${peerText}`;
+    } else if (isQinQ) {
+      diagnosisType = 'qinq_reflection';
+      verdict = `Pantulan QinQ (0x88a8) di ${reporter.deviceName}:${rxIf || '?'}${
+        primaryOwner ? ` — MAC asal ${originMac} milik ${primaryOwner.deviceName}:${primaryOwner.portName}` : ''
+      }. Cek LACP/RSTP & trunk QinQ pada arah ${rxIf || 'port terkait'}.`;
+    } else if (originMac) {
+      if (isSelfOrigin) {
+        diagnosisType = 'self_origin_loop';
+        verdict = `MAC ${originMac} milik ${primaryOwner.deviceName}:${primaryOwner.portName} sendiri memantul balik lewat ${
+          rxIf || 'port penerima'
+        }. Cek port/switch hilir pada arah ${rxIf || 'tersebut'}.`;
+      } else if (!trace || trace.summary.totalMatches === 0) {
         verdict = `MAC ${originMac} belum ditemukan di tabel FDB LibreNMS (kemungkinan sudah aged-out atau perangkat belum ter-poll).`;
       } else if (!likelyOrigin.isTrunk) {
-        verdict = `Kandidat kuat pemantul: ${likelyOrigin.deviceName} port ${likelyOrigin.portName}${likelyOrigin.portAlias ? ` (${likelyOrigin.portAlias})` : ''} VLAN ${likelyOrigin.vlanId ?? '-'}.`;
+        diagnosisType = 'downstream_reflector';
+        verdict = `Kandidat kuat pemantul: ${likelyOrigin.deviceName} port ${likelyOrigin.portName}${likelyOrigin.portAlias ? ` (${likelyOrigin.portAlias})` : ''} VLAN ${likelyOrigin.vlanId || 'Default'}.`;
       } else {
-        verdict = `Terlihat di trunk ${likelyOrigin.deviceName}:${likelyOrigin.portName} -> ${likelyOrigin.lldpNeighbor?.deviceName || 'downstream'} (VLAN ${likelyOrigin.vlanId ?? '-'}).`;
+        diagnosisType = 'downstream_reflector';
+        verdict = `Terlihat di trunk ${likelyOrigin.deviceName}:${likelyOrigin.portName} -> ${likelyOrigin.lldpNeighbor?.deviceName || 'downstream'} (VLAN ${likelyOrigin.vlanId || 'Default'}).`;
       }
     }
 
     return {
       ...ev,
+      receivedAt: evTime,
       reporter,
+      ownerInfo: primaryOwner,
+      diagnosisType,
+      involvedPeers: involvedPeers.slice(0, 6),
       fdbCorrelation: trace
         ? {
             totalMatches: trace.summary.totalMatches,
@@ -245,6 +326,8 @@ export async function analyzeLoopReflectors({ limit = 50, forceRefresh = false }
         reporters: new Set(),
         rxInterfaces: new Set(),
         originInterfaces: new Set(),
+        ownerInfo: ev.ownerInfo || null,
+        diagnosisType: ev.diagnosisType,
         likelyOrigin: ev.fdbCorrelation?.likelyOrigin || null,
         verdict: ev.verdict
       });
@@ -267,6 +350,8 @@ export async function analyzeLoopReflectors({ limit = 50, forceRefresh = false }
       reporters: Array.from(h.reporters),
       rxInterfaces: Array.from(h.rxInterfaces),
       originInterfaces: Array.from(h.originInterfaces),
+      ownerInfo: h.ownerInfo,
+      diagnosisType: h.diagnosisType,
       likelyOrigin: h.likelyOrigin,
       verdict: h.verdict
     }))
