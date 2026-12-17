@@ -231,6 +231,7 @@ function mapPortRow(p) {
     ifDuplex: p.ifDuplex || null,
     ifOperStatus: p.ifOperStatus || 'unknown',
     ifAdminStatus: p.ifAdminStatus || 'up',
+    ifPhysAddress: p.ifPhysAddress || '',
     ifInErrors: Number(p.ifInErrors || 0),
     ifOutErrors: Number(p.ifOutErrors || 0),
     ifInErrors_rate: Number(p.ifInErrors_rate || 0),
@@ -252,7 +253,7 @@ function mapPortRow(p) {
  * Get all ports for a specific device
  */
 export async function getDevicePorts(deviceId) {
-  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
+  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifPhysAddress,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
   const data = await apiGet(`/devices/${deviceId}/ports?columns=${columns}`);
   if (!data || !data.ports) return [];
   return data.ports.map(mapPortRow);
@@ -262,7 +263,7 @@ export async function getDevicePorts(deviceId) {
  * Batch fetch ALL ports across all devices in 1 HTTP request
  */
 export async function getAllPortsBatch() {
-  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
+  const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifPhysAddress,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
   const data = await apiGet(`/ports?columns=${columns}`);
   if (!data || !data.ports) return [];
   return data.ports.map(mapPortRow);
@@ -1149,7 +1150,7 @@ export async function getFdbResources({ forceRefresh = false } = {}) {
 
   try {
     if (!inFlightFdbFetch) {
-      inFlightFdbFetch = apiGet('/resources/fdb', 25000)
+      inFlightFdbFetch = apiGet('/resources/fdb', 40000)
         .then((data) => {
           const rows = Array.isArray(data?.ports_fdb) ? data.ports_fdb : [];
           cachedFdbEntries = rows;
