@@ -3,10 +3,7 @@ import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { 
   Server, 
   Router as RouterIcon, 
-  Cpu, 
   Activity, 
-  Filter, 
-  Search,
   Zap,
   Globe,
   Link2,

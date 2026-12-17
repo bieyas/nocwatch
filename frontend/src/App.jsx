@@ -43,7 +43,6 @@ import { LinkInspectorHUD } from './components/LinkInspectorHUD';
 import { ManualLinkModal } from './components/ManualLinkModal';
 import { CableAlertBanner } from './components/CableAlertBanner';
 import { CommandPalette } from './components/CommandPalette';
-import { IpamModal } from './components/IpamModal';
 import { TopologyManagerModal } from './components/TopologyManagerModal';
 import { KpiSummaryBar } from './components/KpiSummaryBar';
 import { OpticalWatchlistDrawer } from './components/OpticalWatchlistDrawer';
@@ -183,8 +182,6 @@ export default function App() {
   const [showLegendModal, setShowLegendModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
-  const [showIpamModal, setShowIpamModal] = useState(false);
-  const [ipamInitialSearch, setIpamInitialSearch] = useState('');
   const [topologies, setTopologies] = useState([{ id: 'default', name: 'Topologi Utama', mode: 'all', includedDeviceIds: [] }]);
   const [activeTopologyId, setActiveTopologyId] = useState(() => {
     try {
@@ -388,6 +385,11 @@ export default function App() {
             ifOutErrors_rate: ps.ifOutErrors_rate,
             ifInOctets_rate: ps.ifInOctets_rate,
             ifOutOctets_rate: ps.ifOutOctets_rate,
+            totalPps: ps.totalPps ?? p.totalPps ?? 0,
+            avgPktBytes: ps.avgPktBytes !== undefined ? ps.avgPktBytes : (p.avgPktBytes ?? null),
+            ppsSpike: ps.ppsSpike ?? p.ppsSpike ?? false,
+            suddenSpike: ps.suddenSpike ?? p.suddenSpike ?? false,
+            baselineUtilPct: ps.baselineUtilPct ?? p.baselineUtilPct ?? 0,
             optical: ps.optical ?? p.optical
           };
         });
@@ -1450,10 +1452,7 @@ export default function App() {
         onOpenLinkMatrix={() => setActivePage('link-matrix')}
         onOpenCommandPalette={() => setShowCommandPalette(true)}
         onOpenIncidentHistory={() => setActivePage('incidents')}
-        onOpenIpam={() => {
-          setIpamInitialSearch('');
-          setShowIpamModal(true);
-        }}
+        onOpenIpam={() => setActivePage('ipam')}
         onEnterKiosk={() => setKioskMode(true)}
         onExportPng={handleExportPng}
         onBackupJson={handleBackupJson}
@@ -2189,19 +2188,7 @@ export default function App() {
           handleFocusLink(edge);
         }}
         onSelectVlan={(vlanId) => setSelectedVlan(vlanId)}
-        onOpenIpam={(q) => {
-          setIpamInitialSearch(q || '');
-          setShowIpamModal(true);
-        }}
-      />
-
-      {/* IPAM Modal */}
-      <IpamModal
-        isOpen={showIpamModal}
-        onClose={() => setShowIpamModal(false)}
-        nodes={visibleSourceNodes}
-        onFocusDevice={handleFocusDeviceOnMap}
-        initialSearch={ipamInitialSearch}
+        onOpenIpam={() => setActivePage('ipam')}
       />
 
       {/* Multi-Topology Create / Manage Devices Modal */}

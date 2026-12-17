@@ -170,7 +170,7 @@ function isPhysicalPort(ifName = '', ifType = '') {
  * Get all devices from LibreNMS
  */
 export async function getDevices() {
-  const data = await apiGet('/devices');
+  const data = await apiGet('/devices', 25000);
   return (data && data.devices) ? data.devices : [];
 }
 
@@ -264,7 +264,7 @@ export async function getDevicePorts(deviceId) {
  */
 export async function getAllPortsBatch() {
   const columns = 'port_id,device_id,ifIndex,ifName,ifDescr,ifAlias,ifType,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifPhysAddress,ifInErrors,ifOutErrors,ifInErrors_rate,ifOutErrors_rate,ifInOctets_rate,ifOutOctets_rate,ifInUcastPkts_rate,ifOutUcastPkts_rate';
-  const data = await apiGet(`/ports?columns=${columns}`);
+  const data = await apiGet(`/ports?columns=${columns}`, 30000);
   if (!data || !data.ports) return [];
   return data.ports.map(mapPortRow);
 }
@@ -273,7 +273,7 @@ export async function getAllPortsBatch() {
  * Batch fetch ALL LLDP/MNDP links in 1 HTTP request
  */
 export async function getAllLinksBatch() {
-  const data = await apiGet('/resources/links');
+  const data = await apiGet('/resources/links', 25000);
   return (data && data.links) ? data.links : [];
 }
 

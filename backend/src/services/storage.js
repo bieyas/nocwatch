@@ -188,14 +188,25 @@ export async function readStorage(topoId = 'default') {
   }
 }
 
+const writeQueueMap = new Map(); // targetPath -> Promise chain
+
 export async function writeStorage(data, topoId = 'default') {
   const targetPath = getStorageFilePath(topoId);
+  const prev = writeQueueMap.get(targetPath) || Promise.resolve();
+
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const dir = path.dirname(targetPath);
+      await fs.mkdir(dir, { recursive: true });
+      const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+      await fs.rename(tmpPath, targetPath);
+    });
+
+  writeQueueMap.set(targetPath, next);
   try {
-    const dir = path.dirname(targetPath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = `${targetPath}.tmp`;
-    await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-    await fs.rename(tmpPath, targetPath);
+    await next;
   } catch (err) {
     console.error('Failed writing storage file:', err.message);
     throw err;

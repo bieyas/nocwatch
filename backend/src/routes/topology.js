@@ -556,6 +556,11 @@ topologyRouter.get('/telemetry', async (req, res) => {
           ifOutErrors_rate: p.ifOutErrors_rate || 0,
           ifInOctets_rate: p.ifInOctets_rate || 0,
           ifOutOctets_rate: p.ifOutOctets_rate || 0,
+          totalPps: p.totalPps || 0,
+          avgPktBytes: p.avgPktBytes ?? null,
+          ppsSpike: Boolean(p.ppsSpike),
+          suddenSpike: Boolean(p.suddenSpike),
+          baselineUtilPct: p.baselineUtilPct ?? 0,
           optical: p.optical || null
         };
       }
